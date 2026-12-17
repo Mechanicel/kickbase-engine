@@ -40,6 +40,7 @@ class KickbaseClient:
         max_retries: int = 3,
         on_response: ResponseHook | None = None,
         transport: httpx.BaseTransport | None = None,
+        base_url: str = BASE_URL,
     ) -> None:
         self._email = email
         self._password = password
@@ -48,7 +49,7 @@ class KickbaseClient:
         self._max_retries = max_retries
         self._on_response = on_response
         self._http = httpx.Client(
-            base_url=BASE_URL,
+            base_url=base_url,
             timeout=20.0,
             headers={"Accept": "application/json", "User-Agent": "kickbase-engine/0.0"},
             transport=transport,
@@ -56,6 +57,8 @@ class KickbaseClient:
         self._token: str | None = None
         self._token_expires: datetime | None = None
         self._last_call = 0.0
+        self.user_id: str | None = None
+        self.user_name: str | None = None
 
     # --- Lebenszyklus -------------------------------------------------
     def close(self) -> None:
@@ -84,6 +87,9 @@ class KickbaseClient:
             raise KickbaseAuthError("Login-Antwort ohne Token")
         self._token = token
         self._token_expires = _parse_dt(data.get("tknex"))
+        user = data.get("u") or {}
+        self.user_id = str(user["id"]) if user.get("id") is not None else None
+        self.user_name = user.get("name")
 
     def _ensure_token(self) -> None:
         if self._token is None or self._expired():
@@ -152,8 +158,11 @@ class KickbaseClient:
         return self.get(f"/v4/leagues/{self.league_id}/managers/{manager_id}/squad")
 
     def me_user_id(self) -> str:
-        """Own manager ID (to match against the league ranking)."""
-        return str(self.get("/v4/user/me")["u"]["id"])
+        """Own manager ID (taken from the login response, no extra call)."""
+        self._ensure_token()
+        if self.user_id is None:
+            raise KickbaseAuthError("Login response without user id")
+        return self.user_id
 
     def ranking(self) -> Any:
         return self.get(f"/v4/leagues/{self.league_id}/ranking")

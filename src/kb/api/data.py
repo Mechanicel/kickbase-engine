@@ -1,0 +1,155 @@
+"""Read-only data endpoints for the dashboard. Every route requires a logged-in user."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from kb.api.deps import get_factory, require_user
+from kb.storage import models as m
+
+router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
+
+
+def _latest_change(s: Session) -> dict[str, int | None]:
+    """Latest day-over-day market value change per player."""
+    last = (
+        select(m.MarketValueDaily.player_id, func.max(m.MarketValueDaily.day).label("day"))
+        .group_by(m.MarketValueDaily.player_id)
+        .subquery()
+    )
+    rows = s.execute(
+        select(m.MarketValueDaily.player_id, m.MarketValueDaily.change_day).join(
+            last,
+            (m.MarketValueDaily.player_id == last.c.player_id)
+            & (m.MarketValueDaily.day == last.c.day),
+        )
+    )
+    return {pid: ch for pid, ch in rows}
+
+
+def _player_dict(p: m.Player) -> dict:
+    return {
+        "player_id": p.id,
+        "name": f"{p.first_name} {p.last_name}".strip(),
+        "team_id": p.team_id,
+        "position": p.position,
+        "status": p.status,
+    }
+
+
+@router.get("/squad")
+def squad(
+    manager_id: str | None = None,
+    user: dict = Depends(require_user),
+    factory: sessionmaker[Session] = Depends(get_factory),
+) -> dict:
+    """Latest squad snapshot of a manager (default: the logged-in user)."""
+    mid = manager_id or user["manager_id"]
+    with factory() as s:
+        day = s.scalar(
+            select(func.max(m.SquadSnapshot.snapshot_date)).where(m.SquadSnapshot.manager_id == mid)
+        )
+        if day is None:
+            raise HTTPException(404, "no squad data for this manager")
+        change = _latest_change(s)
+        rows = s.execute(
+            select(m.SquadSnapshot, m.Player)
+            .join(m.Player, m.Player.id == m.SquadSnapshot.player_id)
+            .where(m.SquadSnapshot.manager_id == mid, m.SquadSnapshot.snapshot_date == day)
+            .order_by(m.SquadSnapshot.market_value.desc())
+        ).all()
+        return {
+            "manager_id": mid,
+            "snapshot_date": day.isoformat(),
+            "players": [
+                {
+                    **_player_dict(p),
+                    "market_value": sq.market_value,
+                    "mv_change_day": change.get(p.id),
+                    "points": sq.points,
+                    "avg_points": sq.avg_points,
+                    "mv_gain_loss": sq.mv_gain_loss,
+                }
+                for sq, p in rows
+            ],
+        }
+
+
+@router.get("/market")
+def market(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
+    """Players on the transfer market at the latest observation."""
+    with factory() as s:
+        at = s.scalar(select(func.max(m.MarketListing.fetched_at)))
+        if at is None:
+            return {"fetched_at": None, "listings": []}
+        change = _latest_change(s)
+        rows = s.execute(
+            select(m.MarketListing, m.Player)
+            .join(m.Player, m.Player.id == m.MarketListing.player_id)
+            .where(m.MarketListing.fetched_at == at)
+            .order_by(m.MarketListing.expires_at)
+        ).all()
+        return {
+            "fetched_at": at.isoformat(),
+            "listings": [
+                {
+                    **_player_dict(p),
+                    "price": ls.price,
+                    "market_value": ls.market_value,
+                    "mv_change_day": change.get(p.id),
+                    "expires_at": ls.expires_at.isoformat(),
+                    "offer_count": ls.offer_count,
+                }
+                for ls, p in rows
+            ],
+        }
+
+
+@router.get("/league")
+def league(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
+    """All managers with squad size and total squad value (latest snapshot)."""
+    with factory() as s:
+        day = s.scalar(select(func.max(m.SquadSnapshot.snapshot_date)))
+        if day is None:
+            return {"snapshot_date": None, "managers": []}
+        rows = s.execute(
+            select(
+                m.Manager.id,
+                m.Manager.name,
+                func.count(m.SquadSnapshot.player_id),
+                func.coalesce(func.sum(m.SquadSnapshot.market_value), 0),
+            )
+            .join(m.SquadSnapshot, m.SquadSnapshot.manager_id == m.Manager.id)
+            .where(m.SquadSnapshot.snapshot_date == day)
+            .group_by(m.Manager.id, m.Manager.name)
+            .order_by(func.sum(m.SquadSnapshot.market_value).desc())
+        ).all()
+        return {
+            "snapshot_date": day.isoformat(),
+            "managers": [
+                {"manager_id": i, "name": n, "players": c, "squad_value": int(v)}
+                for i, n, c, v in rows
+            ],
+        }
+
+
+@router.get("/players/{player_id}/history")
+def history(
+    player_id: str, days: int = 92, factory: sessionmaker[Session] = Depends(get_factory)
+) -> dict:
+    with factory() as s:
+        p = s.get(m.Player, player_id)
+        if p is None:
+            raise HTTPException(404, "unknown player")
+        rows = s.execute(
+            select(m.MarketValueDaily.day, m.MarketValueDaily.market_value)
+            .where(m.MarketValueDaily.player_id == player_id)
+            .order_by(m.MarketValueDaily.day.desc())
+            .limit(max(1, min(days, 365)))
+        ).all()
+        return {
+            **_player_dict(p),
+            "series": [{"day": d.isoformat(), "market_value": v} for d, v in reversed(rows)],
+        }

@@ -22,6 +22,7 @@ def run_collect() -> None:
     """Daily collection: market, budget, history."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     s = load_settings()
+    s.require_collector_credentials()
     factory = make_session_factory()
     with KickbaseClient(
         s.kickbase_email,
@@ -46,7 +47,7 @@ def api(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Start the HTTP API (health check)."""
     import uvicorn
 
-    uvicorn.run("kb.api.app:app", host=host, port=port)
+    uvicorn.run("kb.api.app:app", host=host, port=port, proxy_headers=True, forwarded_allow_ips="*")
 
 
 if __name__ == "__main__":

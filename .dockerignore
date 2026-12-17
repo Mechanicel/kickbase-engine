@@ -9,3 +9,5 @@ CLAUDE.local.md
 __pycache__/
 *.pyc
 kernel/build/
+dashboard/node_modules/
+dashboard/dist/

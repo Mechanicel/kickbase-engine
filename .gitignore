@@ -17,6 +17,9 @@ vcpkg_installed/
 data/models/*
 !data/models/.gitkeep
 CLAUDE.local.md
+# Dashboard
+dashboard/node_modules/
+dashboard/dist/
 # IDE / OS
 .idea/
 .vscode/

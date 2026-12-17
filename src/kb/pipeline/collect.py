@@ -34,8 +34,8 @@ def collect_daily(
     my_id = client.me_user_id()
     with factory.begin() as s:
         repo.save_market(s, market, now)
-        repo.save_budget(s, budget, now)
         repo.save_managers(s, ranking.managers, my_id)
+        repo.save_budget(s, budget, now, my_id)
 
     player_ids = {i.player_id for i in market.items}
     for mgr in ranking.managers:
@@ -64,9 +64,11 @@ def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> di
     now = datetime.now(UTC)
     market = Market.model_validate(client.market())
     budget = Budget.model_validate(client.budget())
+    my_id = client.me_user_id()
     with factory.begin() as s:
+        repo.ensure_manager(s, my_id, client.user_name or my_id, is_me=True)
         repo.save_market(s, market, now)
-        repo.save_budget(s, budget, now)
+        repo.save_budget(s, budget, now, my_id)
     return {"market_players": len(market.items), "budget": budget.budget}
 
 

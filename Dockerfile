@@ -1,3 +1,11 @@
+# Stage 0: build the React dashboard (served by the API as static files).
+FROM node:22-slim AS frontend
+WORKDIR /dashboard
+COPY dashboard/package.json dashboard/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY dashboard ./
+RUN npm run build
+
 # Stage 1: build the Python environment including the C++ kernel (scikit-build-core + CMake).
 FROM python:3.12-slim AS build
 RUN apt-get update \
@@ -16,6 +24,7 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 TZ=Europe/Berlin PATH="/app/.venv/bin:$PATH"
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
+COPY --from=frontend /dashboard/dist /app/frontend
 COPY alembic.ini ./
 COPY src/kb/storage/migrations ./src/kb/storage/migrations
 CMD ["kb", "worker"]

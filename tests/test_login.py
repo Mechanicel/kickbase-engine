@@ -1,0 +1,192 @@
+"""Login flow against a stubbed Kickbase API and a real (throwaway) Postgres database.
+
+Needs KB_TEST_PG_ADMIN_URL, e.g. postgresql+psycopg://user:pw@localhost:5432/postgres
+(locally derived from .env by conftest, in CI provided by the postgres service). Skipped otherwise.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from datetime import UTC, date, datetime
+
+import httpx
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.orm import sessionmaker
+
+from kb.api import auth, deps
+from kb.api.app import create_app
+from kb.collectors.kickbase_client import KickbaseClient
+from kb.settings import Settings
+from kb.storage import models
+
+ADMIN_URL = os.environ.get("KB_TEST_PG_ADMIN_URL")
+pytestmark = pytest.mark.skipif(not ADMIN_URL, reason="KB_TEST_PG_ADMIN_URL not set")
+
+ME, OTHER = "4747774", "9999999"
+KEY = Fernet.generate_key().decode()
+
+
+def _stub_login(accounts: dict[str, tuple[str, str, str]]):
+    """accounts: email -> (password, user id, name). Mimics api.kickbase.com."""
+
+    def login(email: str, password: str) -> KickbaseClient:
+        def handler(req: httpx.Request) -> httpx.Response:
+            if req.url.path == "/v4/user/login":
+                import json
+
+                body = json.loads(req.content)
+                acc = accounts.get(body["em"])
+                if not acc or acc[0] != body["pass"]:
+                    return httpx.Response(401, json={"err": 1})
+                return httpx.Response(
+                    200,
+                    json={
+                        "tkn": "t",
+                        "tknex": "2099-01-01T00:00:00Z",
+                        "u": {"id": acc[1], "name": acc[2]},
+                    },
+                )
+            if req.url.path.endswith("/me/budget"):
+                return httpx.Response(200, json={"b": 5_000_000, "bs": 1, "pbas": 0})
+            return httpx.Response(404)
+
+        c = KickbaseClient(
+            email, password, "1", min_interval=0, transport=httpx.MockTransport(handler)
+        )
+        c.login()
+        return c
+
+    return login
+
+
+@pytest.fixture
+def env():
+    name = f"kbtest_{uuid.uuid4().hex[:8]}"
+    admin = create_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as c:
+        c.execute(text(f'CREATE DATABASE "{name}"'))
+    url = create_engine(ADMIN_URL).url.set(database=name)
+    eng = create_engine(url)
+    models.Base.metadata.create_all(eng)
+    factory = sessionmaker(eng, expire_on_commit=False)
+    with factory.begin() as s:
+        s.add_all(
+            [
+                models.Manager(id=ME, name="mechanicel", is_me=True),
+                models.Manager(id="5", name="Other"),
+            ]
+        )
+        s.add_all(
+            [
+                models.Player(
+                    id="1", first_name="A", last_name="B", team_id="9", position=3, status=0
+                )
+            ]
+        )
+        s.flush()
+        s.add(
+            models.SquadSnapshot(
+                snapshot_date=date.today(), manager_id=ME, player_id="1", market_value=10
+            )
+        )
+        s.add(
+            models.MarketValueDaily(player_id="1", day=date.today(), market_value=10, change_day=2)
+        )
+        s.add(
+            models.MarketListing(
+                fetched_at=datetime.now(UTC),
+                player_id="1",
+                price=9,
+                market_value=10,
+                expires_at=datetime.now(UTC),
+            )
+        )
+    yield eng, factory
+    eng.dispose()
+    with admin.connect() as c:
+        c.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
+    admin.dispose()
+
+
+def make_client(env, *, allowed=ME, secret="s" * 32, key=KEY, accounts=None):
+    _eng, factory = env
+    settings = Settings(
+        app_session_secret=secret,
+        app_encryption_key=key,
+        app_allowed_manager_ids=allowed,
+        app_cookie_secure=False,
+        kickbase_league_id="1",
+    )
+    app = create_app(settings)
+    app.dependency_overrides[deps.get_factory] = lambda: factory
+    app.dependency_overrides[deps.get_kickbase_login] = lambda: _stub_login(
+        accounts or {"me@x.de": ("pw", ME, "mechanicel")}
+    )
+    auth.throttle._fails.clear()
+    return TestClient(app)
+
+
+def test_login_not_configured_gives_503(env):
+    c = make_client(env, secret="", allowed="")
+    assert c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"}).status_code == 503
+
+
+def test_login_success_flow_and_encrypted_credentials(env):
+    _, factory = env
+    c = make_client(env)
+    r = c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw", "remember": True})
+    assert r.status_code == 200 and r.json()["manager_id"] == ME
+    me = c.get("/api/me").json()
+    assert me["name"] == "mechanicel" and me["budget"] == 5_000_000 and me["credentials_stored"]
+    with factory() as s:
+        row = s.get(models.AppUser, ME)
+        assert row.credentials_enc and "pw" != row.credentials_enc
+        assert Fernet(KEY.encode()).decrypt(row.credentials_enc.encode()).decode() == "pw"
+    assert c.get("/api/squad").json()["players"][0]["name"] == "A B"
+    assert c.get("/api/market").json()["listings"][0]["price"] == 9
+    assert c.get("/api/league").json()["managers"][0]["players"] == 1
+    assert c.get("/api/players/1/history").json()["series"][0]["market_value"] == 10
+    assert c.post("/api/auth/logout").status_code == 200
+    assert c.get("/api/me").status_code == 401
+
+
+def test_unchecked_remember_deletes_stored_credentials(env):
+    _, factory = env
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw", "remember": True})
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw", "remember": False})
+    with factory() as s:
+        row = s.scalar(select(models.AppUser).where(models.AppUser.manager_id == ME))
+        assert row.credentials_enc is None and row.consent_store_credentials is False
+
+
+def test_wrong_password_401_then_throttled_429_without_more_kickbase_calls(env):
+    c = make_client(env)
+    for _ in range(5):
+        r = c.post("/api/auth/login", json={"email": "me@x.de", "password": "bad"})
+        assert r.status_code == 401
+    assert (
+        c.post("/api/auth/login", json={"email": "me@x.de", "password": "bad"}).status_code == 429
+    )
+    assert c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"}).status_code == 429
+
+
+def test_account_not_in_allowlist_is_forbidden(env):
+    c = make_client(env, accounts={"x@x.de": ("pw", OTHER, "Stranger")})
+    assert c.post("/api/auth/login", json={"email": "x@x.de", "password": "pw"}).status_code == 403
+    assert c.get("/api/me").status_code == 401
+
+
+def test_allowed_id_that_is_not_a_league_manager_is_forbidden(env):
+    c = make_client(env, allowed=OTHER, accounts={"x@x.de": ("pw", OTHER, "Stranger")})
+    assert c.post("/api/auth/login", json={"email": "x@x.de", "password": "pw"}).status_code == 403
+
+
+def test_remember_without_encryption_key_gives_503(env):
+    c = make_client(env, key="")
+    r = c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw", "remember": True})
+    assert r.status_code == 503

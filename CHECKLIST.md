@@ -46,6 +46,16 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] First full collection ran on the VM (5 managers, 78 players)
 - [ ] **First scheduled daily run in production** (expected 22:30)
 
+## Web UI and login (decided: two users, Kickbase login)
+- [x] Login with the Kickbase account (one Kickbase call per login, signed session cookie, throttling, allowlist)
+- [x] Per-user budget, `app_user` table (consent flag, encrypted credentials, per-user auto-trade switch), migration 0003
+- [x] Read-only API: my squad, market, league, market value history; all behind the session
+- [x] React dashboard served by the API (login, squad, market, league, player chart)
+- [ ] Owner adds `APP_SESSION_SECRET`, `APP_ENCRYPTION_KEY`, `APP_ALLOWED_MANAGER_IDS`, `APP_COOKIE_SECURE=true` to the vault `.env`, then re-runs Ansible
+- [ ] Find the second user's Kickbase manager id (verify at her first login that it is one of the tracked managers)
+- [ ] First real login of both users (done by them, not by Claude)
+- [ ] Team names instead of team ids in the UI (needs the team name from the player details endpoint)
+
 ## Phase 2: Baselines
 - [ ] Market value: momentum (trend of the last 3 days)
 - [ ] Points: average of the last 5 games × starting-eleven probability
@@ -70,7 +80,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [ ] Review: which recommendations paid off
 
 ## Phase 5: Dashboard and extra sources
-- [ ] React + TypeScript dashboard (read-only access to the API); possibly earlier than phase 5 since it is the only output channel
+- [x] React + TypeScript dashboard (done early, see "Web UI and login"); recommendations will appear there
 - [ ] Extra sources: line-ups/injuries (Ligainsider, kicker), fixtures, betting odds, each with its own collector
 
 ## Open questions (from the playbook)
@@ -85,5 +95,5 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 
 ## Assumptions to confirm
 - [x] Season mode, 1 league
-- [ ] Only the owner uses the engine, with their own account
+- [x] Two users, each with their own Kickbase account
 - [ ] One main run per day; the player count (women's Bundesliga, far fewer than 500) fits easily in one process

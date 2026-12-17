@@ -1,0 +1,81 @@
+export interface Me {
+  manager_id: string;
+  name: string;
+  budget: number | null;
+  credentials_stored: boolean;
+  auto_trade_enabled: boolean;
+}
+export interface PlayerRow {
+  player_id: string;
+  name: string;
+  team_id: string;
+  position: number;
+  status: number;
+  market_value: number;
+  mv_change_day: number | null;
+}
+export interface SquadPlayer extends PlayerRow {
+  points: number;
+  avg_points: number;
+  mv_gain_loss: number | null;
+}
+export interface Listing extends PlayerRow {
+  price: number;
+  expires_at: string;
+  offer_count: number;
+}
+export interface LeagueManager {
+  manager_id: string;
+  name: string;
+  players: number;
+  squad_value: number;
+}
+export interface History {
+  name: string;
+  series: { day: string; market_value: number }[];
+}
+
+export class ApiError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    ...init,
+  });
+  if (!res.ok) {
+    let detail = res.statusText;
+    try {
+      detail = (await res.json()).detail ?? detail;
+    } catch {
+      /* keep status text */
+    }
+    throw new ApiError(res.status, detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  me: () => request<Me>("/api/me"),
+  login: (email: string, password: string, remember: boolean) =>
+    request<{ name: string }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password, remember }),
+    }),
+  logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
+  squad: (managerId?: string) =>
+    request<{ snapshot_date: string; players: SquadPlayer[] }>(
+      "/api/squad" + (managerId ? `?manager_id=${managerId}` : ""),
+    ),
+  market: () => request<{ fetched_at: string | null; listings: Listing[] }>("/api/market"),
+  league: () =>
+    request<{ snapshot_date: string | null; managers: LeagueManager[] }>("/api/league"),
+  history: (id: string, days = 92) => request<History>(`/api/players/${id}/history?days=${days}`),
+};

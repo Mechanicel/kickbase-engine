@@ -1,9 +1,10 @@
 from fastapi.testclient import TestClient
 
-from kb.api import app as api_app
+from kb.api import deps
+from kb.api.app import app
 
 
-def test_health_ok(monkeypatch):
+def _engine(ok: bool):
     class Conn:
         def __enter__(self):
             return self
@@ -16,18 +17,26 @@ def test_health_ok(monkeypatch):
 
     class Eng:
         def connect(self):
+            if not ok:
+                raise RuntimeError("down")
             return Conn()
 
-    monkeypatch.setattr(api_app, "_engine", Eng())
-    r = TestClient(api_app.app).get("/health")
+    return Eng()
+
+
+def test_health_ok(monkeypatch):
+    monkeypatch.setattr(deps, "_engine", _engine(True))
+    r = TestClient(app).get("/health")
     assert r.status_code == 200 and r.json()["status"] == "ok"
 
 
 def test_health_503_when_db_down(monkeypatch):
-    class Eng:
-        def connect(self):
-            raise RuntimeError("down")
-
-    monkeypatch.setattr(api_app, "_engine", Eng())
-    r = TestClient(api_app.app).get("/health")
+    monkeypatch.setattr(deps, "_engine", _engine(False))
+    r = TestClient(app).get("/health")
     assert r.status_code == 503 and r.json()["db"] == "down"
+
+
+def test_data_routes_require_login():
+    c = TestClient(app)
+    for path in ("/api/me", "/api/squad", "/api/market", "/api/league", "/api/players/1/history"):
+        assert c.get(path).status_code == 401, path

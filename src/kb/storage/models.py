@@ -104,6 +104,7 @@ class MarketListing(Base):
 class MyBudget(Base):
     __tablename__ = "my_budget"
 
+    manager_id: Mapped[str] = mapped_column(ForeignKey("manager.id"), primary_key=True)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
     budget: Mapped[int] = mapped_column(BigInteger)
 
@@ -114,6 +115,23 @@ class Manager(Base):
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     name: Mapped[str] = mapped_column(Text)
     is_me: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class AppUser(Base):
+    """A person who may log in to the web UI (identified by their Kickbase manager id)."""
+
+    __tablename__ = "app_user"
+
+    manager_id: Mapped[str] = mapped_column(ForeignKey("manager.id"), primary_key=True)
+    kickbase_email: Mapped[str] = mapped_column(Text)
+    # Fernet-encrypted Kickbase password, only stored if the user consented (needed for scheduled runs)
+    credentials_enc: Mapped[str | None] = mapped_column(Text)
+    consent_store_credentials: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_trade_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )  # per-user switch, phase 4
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SquadSnapshot(Base):
@@ -164,4 +182,5 @@ class Recommendation(Base):
     rationale: Mapped[str] = mapped_column(Text, default="")
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)  # z. B. Gebot, Aufstellung
     outcome: Mapped[dict | None] = mapped_column(JSONB)  # later result
+    manager_id: Mapped[str | None] = mapped_column(ForeignKey("manager.id"))  # NULL = league-wide
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -52,13 +52,15 @@ def save_market(s: Session, market: Market, fetched_at: datetime) -> None:
     _upsert(s, m.MarketListing.__table__, listings, ["fetched_at", "player_id"])
 
 
-def save_budget(s: Session, budget: Budget, fetched_at: datetime) -> None:
-    _upsert(
-        s,
-        m.MyBudget.__table__,
-        [{"fetched_at": fetched_at, "budget": budget.budget}],
-        ["fetched_at"],
-    )
+def ensure_manager(s: Session, manager_id: str, name: str, is_me: bool = False) -> None:
+    """Insert the manager if unknown; never overwrites an existing row."""
+    stmt = insert(m.Manager.__table__).values(id=manager_id, name=name, is_me=is_me)
+    s.execute(stmt.on_conflict_do_nothing(index_elements=["id"]))
+
+
+def save_budget(s: Session, budget: Budget, fetched_at: datetime, manager_id: str) -> None:
+    row = {"manager_id": manager_id, "fetched_at": fetched_at, "budget": budget.budget}
+    _upsert(s, m.MyBudget.__table__, [row], ["manager_id", "fetched_at"])
 
 
 def save_market_value_history(s: Session, player_id: str, hist: MarketValueHistory) -> None:

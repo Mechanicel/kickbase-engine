@@ -1,8 +1,9 @@
 # kickbase-engine
 
-Data pipeline + forecasting engine for Kickbase (season mode, 1 league, own account only). This repo is public.
+Data pipeline + forecasting engine for Kickbase (season mode, 1 league, two users). This repo is public.
 Daily after the market value update (~22:00): fetch data → store → forecasts → recommendations.
-Goal: the engine will eventually buy and sell on its own (phase 4). Until then it only recommends. Auto-trading only with dry-run as the default, limits (budget, max per day/bid) and a kill switch.
+Two people use it (the owner and a second league member), each logging in to the web UI with their own Kickbase account. One collector account (from `.env`) fetches the shared league data; per-user calls only need that user's token.
+Goal: the engine will eventually buy and sell on its own for each user who opted in (phase 4). Until then it only recommends. Auto-trading only with dry-run as the default, per-user switch, limits (budget, max per day/bid) and a kill switch.
 
 Architecture source of truth: the design playbook "Kickbase-Engine: Architektur-Entwurf" (kept outside the repo).
 Progress: `CHECKLIST.md`. Decisions: `docs/decisions.md`.
@@ -17,7 +18,8 @@ C++20 kernel `kbcore` (computes only, no I/O) + Python 3.12 shell (API client, P
 - `src/kb/training/` training, export for the kernel
 - `src/kb/pipeline/` load data → kernel → store results
 - `src/kb/api/` FastAPI · `src/kb/jobs/` scheduler + CLI `kb run <job>` · `src/kb/trading/` buy/sell (phase 4)
-- `tests/` pytest · `notebooks/` analyses · `docs/` notes · `infra/` deploy notes · `dashboard/` phase 5
+- `dashboard/` React + TypeScript UI (built in the Docker image, served by the API)
+- `tests/` pytest · `notebooks/` analyses · `docs/` notes · `infra/` deploy notes
 
 ## Rules
 1. The kernel stays pure: no network, no DB, no files. I/O belongs in the Python shell.
@@ -29,8 +31,9 @@ C++20 kernel `kbcore` (computes only, no I/O) + Python 3.12 shell (API client, P
 7. Secrets only in `.env` (never commit, never print). Keep `.env.example` up to date.
 8. Python: `uv`, ruff, pytest, pydantic v2. C++: CMake + vcpkg, GoogleTest/Catch2, ASan/UBSan in CI.
 9. Fill placeholder files (marked "SCAFFOLD") only in their phase. Do not jump ahead.
-10. Small commits, English messages, push only after approval.
-11. Everything in this repo is written in English (docs, comments, commit messages).
+10. Web login: one Kickbase call per login, then our own signed session cookie. Failed logins are throttled (Kickbase locks accounts). Only ids in `APP_ALLOWED_MANAGER_IDS` may log in. Kickbase passwords are stored only with explicit consent, encrypted (Fernet, key only in the vault `.env`), never logged, never in `raw_response`. All data routes require a session; `/health` stays open.
+11. Small commits, English messages, push only after approval.
+12. Everything in this repo is written in English (docs, comments, commit messages).
 
 ## Infrastructure
 Homelab details (hosts, IPs, Terraform access) live in `CLAUDE.local.md` (gitignored, **never commit**). This repo is public: no IPs, hostnames, tokens, credentials, or screenshots containing account data.

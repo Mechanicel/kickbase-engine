@@ -1,0 +1,187 @@
+import { useEffect, useState } from "react";
+import { api, type History, type LeagueManager, type Listing, type Me, type SquadPlayer } from "./api";
+import { change, money, POSITION, timeLeft } from "./format";
+import LineChart from "./LineChart";
+
+type Tab = "squad" | "market" | "league";
+
+function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    setData(null);
+    setError("");
+    load()
+      .then((d) => live && setData(d))
+      .catch((e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return { data, error };
+}
+
+const trendClass = (v: number | null) => (v == null || v === 0 ? "" : v > 0 ? "up" : "down");
+
+export default function Dashboard({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const [tab, setTab] = useState<Tab>("squad");
+  const [selected, setSelected] = useState<{ id: string; name: string } | null>(null);
+
+  return (
+    <div className="app">
+      <header>
+        <h1>Kickbase Engine</h1>
+        <nav>
+          {(["squad", "market", "league"] as Tab[]).map((t) => (
+            <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
+              {t === "squad" ? "My squad" : t === "market" ? "Market" : "League"}
+            </button>
+          ))}
+        </nav>
+        <div className="user">
+          <span>
+            {me.name} · budget {money(me.budget)}
+          </span>
+          <button onClick={onLogout}>Sign out</button>
+        </div>
+      </header>
+      <main>
+        {tab === "squad" && <Squad onSelect={setSelected} />}
+        {tab === "market" && <Market onSelect={setSelected} />}
+        {tab === "league" && <League />}
+        {selected && <PlayerPanel id={selected.id} name={selected.name} onClose={() => setSelected(null)} />}
+      </main>
+    </div>
+  );
+}
+
+function Squad({ onSelect }: { onSelect: (p: { id: string; name: string }) => void }) {
+  const { data, error } = useLoad(() => api.squad(), []);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  const total = data.players.reduce((a, p) => a + p.market_value, 0);
+  return (
+    <section>
+      <p className="muted">
+        Snapshot {data.snapshot_date} · {data.players.length} players · squad value {money(total)}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Player</th>
+            <th>Pos</th>
+            <th className="num">Value</th>
+            <th className="num">Day</th>
+            <th className="num">Gain/loss</th>
+            <th className="num">Points</th>
+            <th className="num">Avg</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.players.map((p: SquadPlayer) => (
+            <tr key={p.player_id} onClick={() => onSelect({ id: p.player_id, name: p.name })}>
+              <td>
+                {p.name}
+                {p.status !== 0 && <span className="badge">status {p.status}</span>}
+              </td>
+              <td>{POSITION[p.position] ?? p.position}</td>
+              <td className="num">{money(p.market_value)}</td>
+              <td className={`num ${trendClass(p.mv_change_day)}`}>{change(p.mv_change_day)}</td>
+              <td className={`num ${trendClass(p.mv_gain_loss)}`}>{change(p.mv_gain_loss)}</td>
+              <td className="num">{p.points}</td>
+              <td className="num">{p.avg_points}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function Market({ onSelect }: { onSelect: (p: { id: string; name: string }) => void }) {
+  const { data, error } = useLoad(() => api.market(), []);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return (
+    <section>
+      <p className="muted">
+        Observed {data.fetched_at ? new Date(data.fetched_at).toLocaleString() : "–"} · {data.listings.length} players
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Player</th>
+            <th>Pos</th>
+            <th className="num">Price</th>
+            <th className="num">Value</th>
+            <th className="num">Day</th>
+            <th className="num">Offers</th>
+            <th>Expires in</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.listings.map((p: Listing) => (
+            <tr key={p.player_id} onClick={() => onSelect({ id: p.player_id, name: p.name })}>
+              <td>
+                {p.name}
+                {p.status !== 0 && <span className="badge">status {p.status}</span>}
+              </td>
+              <td>{POSITION[p.position] ?? p.position}</td>
+              <td className="num">{money(p.price)}</td>
+              <td className="num">{money(p.market_value)}</td>
+              <td className={`num ${trendClass(p.mv_change_day)}`}>{change(p.mv_change_day)}</td>
+              <td className="num">{p.offer_count}</td>
+              <td>{timeLeft(p.expires_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function League() {
+  const { data, error } = useLoad(() => api.league(), []);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return (
+    <section>
+      <p className="muted">Snapshot {data.snapshot_date ?? "–"}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Manager</th>
+            <th className="num">Players</th>
+            <th className="num">Squad value</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.managers.map((m: LeagueManager) => (
+            <tr key={m.manager_id}>
+              <td>{m.name}</td>
+              <td className="num">{m.players}</td>
+              <td className="num">{money(m.squad_value)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function PlayerPanel({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
+  const { data, error } = useLoad<History>(() => api.history(id), [id]);
+  return (
+    <aside className="panel">
+      <div className="panel-head">
+        <h2>{name}</h2>
+        <button onClick={onClose}>Close</button>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {!data && !error && <p className="muted">Loading…</p>}
+      {data && <LineChart series={data.series} />}
+    </aside>
+  );
+}

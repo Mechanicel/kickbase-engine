@@ -21,6 +21,7 @@ TZ = "Europe/Berlin"
 
 def _client(factory):
     s = load_settings()
+    s.require_collector_credentials()
     return KickbaseClient(
         s.kickbase_email,
         s.kickbase_password.get_secret_value(),
