@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from kb.collectors.kickbase_client import KickbaseClient
@@ -16,7 +17,7 @@ from kb.collectors.models import (
     Ranking,
     Squad,
 )
-from kb.storage import repo
+from kb.storage import models, repo
 
 log = logging.getLogger(__name__)
 
@@ -78,3 +79,29 @@ def values_updated(market: Market, *, now: datetime | None = None) -> bool:
     now = now or datetime.now(UTC)
     hours = (market.mv_update_at - now).total_seconds() / 3600
     return hours > 12
+
+
+def recent_kickoff(kickoffs: list[datetime], *, now: datetime | None = None) -> bool:
+    """True if a game kicked off between 36 h and 3 h ago (results should be in by now)."""
+    now = now or datetime.now(UTC)
+    return any(timedelta(hours=3) <= now - k <= timedelta(hours=36) for k in kickoffs)
+
+
+def collect_matchday(client: KickbaseClient, factory: sessionmaker[Session]) -> dict:
+    """After a matchday: refresh points/minutes of all known players. Skips if nothing was played."""
+    with factory.begin() as s:
+        kickoffs = list(
+            s.scalars(
+                select(models.Fixture.kickoff).where(
+                    models.Fixture.kickoff >= datetime.now(UTC) - timedelta(hours=36)
+                )
+            )
+        )
+        player_ids = sorted(s.scalars(select(models.Player.id)))
+    if not recent_kickoff(kickoffs):
+        return {"skipped": "no recent games", "players": 0}
+    for pid in player_ids:
+        perf = PlayerPerformance.model_validate(client.performance(pid))
+        with factory.begin() as s:
+            repo.save_performance(s, pid, perf)
+    return {"players": len(player_ids)}

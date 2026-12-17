@@ -130,3 +130,15 @@ def test_values_updated_detection():
         mk("2026-12-18T21:00:00Z"), now=now
     )  # next update tomorrow -> today's is done
     assert not values_updated(mk("2026-12-17T21:00:00Z"), now=now)  # not adjusted yet
+
+
+def test_recent_kickoff_window():
+    from datetime import UTC, datetime, timedelta
+
+    from kb.pipeline.collect import recent_kickoff
+
+    now = datetime(2026, 12, 20, 7, 0, tzinfo=UTC)
+    assert recent_kickoff([now - timedelta(hours=14)], now=now)
+    assert not recent_kickoff([now - timedelta(hours=1)], now=now)  # may still be running
+    assert not recent_kickoff([now - timedelta(hours=80)], now=now)
+    assert not recent_kickoff([], now=now)

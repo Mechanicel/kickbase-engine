@@ -41,5 +41,13 @@ def worker() -> None:
     main()
 
 
+@app.command()
+def api(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Start the HTTP API (health check)."""
+    import uvicorn
+
+    uvicorn.run("kb.api.app:app", host=host, port=port)
+
+
 if __name__ == "__main__":
     app()

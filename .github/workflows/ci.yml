@@ -1,4 +1,29 @@
-# SCAFFOLD (phase 1): build kernel + GoogleTest/Catch2 (ASan/UBSan), pytest, ruff
 name: ci
-on: [push, pull_request]
-jobs: {}
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies and build the kernel
+        run: uv sync --frozen --dev
+      - name: Lint
+        run: uv run ruff check src tests && uv run ruff format --check src tests
+      - name: Tests
+        run: uv run pytest -q
+
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (tests + ASan/UBSan)
+        run: cmake -S kernel -B build -DKB_BUILD_TESTS=ON -DKB_SANITIZE=ON
+      - name: Build
+        run: cmake --build build -j
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

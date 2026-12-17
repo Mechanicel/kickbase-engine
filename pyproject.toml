@@ -11,6 +11,8 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "typer>=0.12",
     "apscheduler>=3.10,<4",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
 ]
 
 [project.scripts]
@@ -19,13 +21,14 @@ kb = "kb.jobs.cli:app"
 [dependency-groups]
 dev = ["pytest>=8", "pytest-httpx>=0.30", "ruff>=0.5"]
 
-# Kernel (C++): the build via scikit-build-core comes once kernel/ has code (needs CMake).
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["scikit-build-core>=0.10", "pybind11>=2.12"]
+build-backend = "scikit_build_core.build"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/kb"]
+[tool.scikit-build]
+cmake.source-dir = "kernel"
+wheel.packages = ["src/kb"]
+wheel.exclude = ["**/*.cpp", "**/*.hpp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

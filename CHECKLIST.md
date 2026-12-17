@@ -26,22 +26,25 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] CLI `kb run collect`, `kb worker` (APScheduler)
 - [x] `collect_daily` 22:30 Europe/Berlin (checks whether values were updated, otherwise retries)
 - [x] `collect_market` 3 times a day
-- [ ] `collect_matchday` after the matchday
+- [x] `collect_matchday` daily 07:00, runs only if a game kicked off 3 to 36 h ago
 
 **Kernel scaffold**
-- [ ] CMake + vcpkg (Eigen, LightGBM, maybe OR-Tools), pybind11 module, `scikit-build-core`
-- [ ] A dummy call Python → C++ works; `uv pip install .` builds the kernel
-- [ ] GoogleTest/Catch2 + `kbcore-bench` skeleton
+- [x] CMake, pybind11 module, `scikit-build-core` (vcpkg for Eigen/LightGBM/OR-Tools follows when those are needed)
+- [x] A dummy call Python → C++ works (`kb.core.kernel_version()`), built into the Docker image
+- [x] Catch2 (instead of GoogleTest) + `kbcore-bench` skeleton, tests run with ASan/UBSan
 
 **Deployment**
-- [~] `Dockerfile`: runtime image done; kernel stage follows with the kernel
+- [x] `Dockerfile`: multi-stage (builds the kernel, runtime image without compiler)
 - [x] `docker-compose.yml`: Postgres 17 service `db`
-- [~] `docker-compose.yml`: worker done, api follows
-- [~] Ansible role `kickbase_app` (private infra repo): clone, `.env` from vault file, `docker compose up -d --build`; not applied yet
+- [x] `docker-compose.yml`: worker and api (`/health` only)
+- [x] Ansible role `kickbase_app` (private infra repo): clone, `.env` from vault file, `docker compose up -d --build`; applied, db + worker run on the VM
+- [x] Reverse proxy entry `kickbase.<home domain>` (home network only, wildcard certificate) -> api port 8000
+- [ ] Re-run the Ansible role so the VM gets the api service
 - [ ] Check VM: Docker installed, resources 2 vCPU / 4 GB / 30 GB are enough
 - [ ] `pg_dump` backup to the existing backup target
-- [ ] CI: build, tests, ASan/UBSan, ruff, pytest
-- [ ] **First daily run in production**
+- [~] CI workflow written (ruff, pytest, kernel with ASan/UBSan); not yet seen running on GitHub
+- [x] First full collection ran on the VM (5 managers, 78 players)
+- [ ] **First scheduled daily run in production** (expected 22:30)
 
 ## Phase 2: Baselines
 - [ ] Market value: momentum (trend of the last 3 days)

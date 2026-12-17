@@ -10,7 +10,7 @@ from apscheduler.triggers.cron import CronTrigger
 
 from kb.collectors.kickbase_client import KickbaseClient
 from kb.collectors.models import Market
-from kb.pipeline.collect import collect_daily, collect_market, values_updated
+from kb.pipeline.collect import collect_daily, collect_market, collect_matchday, values_updated
 from kb.settings import load_settings
 from kb.storage.db import make_session_factory
 from kb.storage.raw import raw_hook
@@ -53,6 +53,12 @@ def job_collect_market() -> None:
         log.info("collect_market: %s", collect_market(client, factory))
 
 
+def job_collect_matchday() -> None:
+    factory = make_session_factory()
+    with _client(factory) as client:
+        log.info("collect_matchday: %s", collect_matchday(client, factory))
+
+
 def build_scheduler() -> BlockingScheduler:
     sched = BlockingScheduler(timezone=TZ)
     common = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
@@ -66,6 +72,12 @@ def build_scheduler() -> BlockingScheduler:
         job_collect_market,
         CronTrigger(hour="8,13,18", minute=5, timezone=TZ),
         id="collect_market",
+        **common,
+    )
+    sched.add_job(
+        job_collect_matchday,
+        CronTrigger(hour="7", minute=0, timezone=TZ),
+        id="collect_matchday",
         **common,
     )
     return sched
