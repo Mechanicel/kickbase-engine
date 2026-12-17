@@ -39,10 +39,10 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] `docker-compose.yml`: worker and api (`/health` only)
 - [x] Ansible role `kickbase_app` (private infra repo): clone, `.env` from vault file, `docker compose up -d --build`; applied, db + worker run on the VM
 - [x] Reverse proxy entry `kickbase.<home domain>` (home network only, wildcard certificate) -> api port 8000
-- [ ] Re-run the Ansible role so the VM gets the api service
+- [x] Ansible re-run: db, worker and api run on the VM; `/health` answers through the reverse proxy
 - [ ] Check VM: Docker installed, resources 2 vCPU / 4 GB / 30 GB are enough
 - [x] Backups: intentionally none (owner's decision; the data can be re-fetched, only the daily history since the start is lost)
-- [~] CI workflow written (ruff, pytest, kernel with ASan/UBSan); not yet seen running on GitHub
+- [x] CI on GitHub Actions (ruff, pytest, kernel with ASan/UBSan): green
 - [x] First full collection ran on the VM (5 managers, 78 players)
 - [ ] **First scheduled daily run in production** (expected 22:30)
 
