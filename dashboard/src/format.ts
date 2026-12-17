@@ -1,6 +1,9 @@
 export const money = (v: number | null | undefined) =>
   v == null ? "–" : `${(v / 1_000_000).toFixed(2)} M`;
 
+export const pct = (v: number | null | undefined) =>
+  v == null ? "–" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(1)} %`;
+
 export const change = (v: number | null | undefined) =>
   v == null ? "–" : `${v > 0 ? "+" : ""}${Math.round(v / 1000)} k`;
 

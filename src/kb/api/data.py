@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from kb.api.deps import get_factory, require_user
+from kb.pipeline.forecast import latest_mv_forecasts, live_quality
 from kb.storage import models as m
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
@@ -27,6 +28,11 @@ def _latest_change(s: Session) -> dict[str, int | None]:
         )
     )
     return {pid: ch for pid, ch in rows}
+
+
+def _fc(forecasts: dict[str, dict[int, float]], pid: str) -> dict:
+    f = forecasts.get(pid, {})
+    return {"pred_1d": f.get(1), "pred_3d": f.get(3)}
 
 
 def _player_dict(p: m.Player) -> dict:
@@ -54,6 +60,7 @@ def squad(
         if day is None:
             raise HTTPException(404, "no squad data for this manager")
         change = _latest_change(s)
+        forecasts = latest_mv_forecasts(s)
         rows = s.execute(
             select(m.SquadSnapshot, m.Player)
             .join(m.Player, m.Player.id == m.SquadSnapshot.player_id)
@@ -68,6 +75,7 @@ def squad(
                     **_player_dict(p),
                     "market_value": sq.market_value,
                     "mv_change_day": change.get(p.id),
+                    **_fc(forecasts, p.id),
                     "points": sq.points,
                     "avg_points": sq.avg_points,
                     "mv_gain_loss": sq.mv_gain_loss,
@@ -85,6 +93,7 @@ def market(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
         if at is None:
             return {"fetched_at": None, "listings": []}
         change = _latest_change(s)
+        forecasts = latest_mv_forecasts(s)
         rows = s.execute(
             select(m.MarketListing, m.Player)
             .join(m.Player, m.Player.id == m.MarketListing.player_id)
@@ -99,6 +108,7 @@ def market(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
                     "price": ls.price,
                     "market_value": ls.market_value,
                     "mv_change_day": change.get(p.id),
+                    **_fc(forecasts, p.id),
                     "expires_at": ls.expires_at.isoformat(),
                     "offer_count": ls.offer_count,
                 }
@@ -153,3 +163,38 @@ def history(
             **_player_dict(p),
             "series": [{"day": d.isoformat(), "market_value": v} for d, v in reversed(rows)],
         }
+
+
+@router.get("/recommendations")
+def recommendations(
+    user: dict = Depends(require_user), factory: sessionmaker[Session] = Depends(get_factory)
+) -> dict:
+    """The newest buy/sell recommendations for the logged-in user."""
+    with factory() as s:
+        day = s.scalar(
+            select(func.max(m.Recommendation.day)).where(
+                m.Recommendation.manager_id == user["manager_id"]
+            )
+        )
+        if day is None:
+            return {"day": None, "buy": [], "sell": []}
+        rows = s.execute(
+            select(m.Recommendation, m.Player)
+            .join(m.Player, m.Player.id == m.Recommendation.player_id)
+            .where(m.Recommendation.manager_id == user["manager_id"], m.Recommendation.day == day)
+            .order_by(m.Recommendation.id)
+        ).all()
+        out: dict = {"day": day.isoformat(), "buy": [], "sell": []}
+        for rec, p in rows:
+            if rec.action in out:
+                out[rec.action].append(
+                    {**_player_dict(p), "rationale": rec.rationale, **rec.payload}
+                )
+        return out
+
+
+@router.get("/model-quality")
+def model_quality(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
+    """Live check of stored forecasts against what happened (empty until some days have passed)."""
+    with factory() as s:
+        return live_quality(s)

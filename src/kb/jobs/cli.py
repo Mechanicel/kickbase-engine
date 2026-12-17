@@ -34,6 +34,42 @@ def run_collect() -> None:
         typer.echo(collect_daily(client, factory))
 
 
+@run.command("forecast")
+def run_forecast() -> None:
+    """Build features, write forecasts and recommendations from the data already stored."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    from kb.pipeline.forecast import run_forecasts
+
+    typer.echo(run_forecasts(make_session_factory()))
+
+
+@run.command("evaluate")
+def run_evaluate() -> None:
+    """Backtest the baselines on the stored history and check the live forecasts."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import Session
+
+    from kb.pipeline import evaluate as ev
+    from kb.pipeline.baselines import MV_DECAY, MV_WINDOW, momentum_forecast
+    from kb.pipeline.forecast import live_quality
+    from kb.storage.db import make_engine
+
+    with Session(make_engine()) as s:
+        series, games = ev.market_value_series(s), ev.points_games(s)
+        for h in (1, 3):
+            r = ev.backtest_market_value(
+                series,
+                lambda rets, hh: momentum_forecast(
+                    rets, horizon=hh, window=MV_WINDOW, decay=MV_DECAY
+                ),
+                h,
+            )
+            typer.echo(f"market value, {h} day(s): {r}")
+        typer.echo(f"points next game: {ev.backtest_points(games, now=datetime.now(UTC))}")
+        typer.echo(f"live: {live_quality(s)}")
+
+
 @app.command()
 def worker() -> None:
     """Scheduler starten (blockiert)."""

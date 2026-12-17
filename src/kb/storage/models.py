@@ -169,7 +169,18 @@ class Prediction(Base):
     value: Mapped[float] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
-    __table_args__ = (Index("ix_prediction_player_made", "player_id", "made_on"),)
+    __table_args__ = (
+        Index("ix_prediction_player_made", "player_id", "made_on"),
+        Index(
+            "uq_prediction",
+            "model_version",
+            "player_id",
+            "made_on",
+            "target",
+            "horizon_days",
+            unique=True,
+        ),
+    )
 
 
 class Recommendation(Base):
@@ -180,7 +191,11 @@ class Recommendation(Base):
     action: Mapped[str] = mapped_column(Text)  # buy | sell | lineup
     player_id: Mapped[str | None] = mapped_column(ForeignKey("player.id"))
     rationale: Mapped[str] = mapped_column(Text, default="")
-    payload: Mapped[dict] = mapped_column(JSONB, default=dict)  # z. B. Gebot, Aufstellung
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict)  # e.g. bid, lineup
     outcome: Mapped[dict | None] = mapped_column(JSONB)  # later result
     manager_id: Mapped[str | None] = mapped_column(ForeignKey("manager.id"))  # NULL = league-wide
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("uq_recommendation", "day", "manager_id", "action", "player_id", unique=True),
+    )

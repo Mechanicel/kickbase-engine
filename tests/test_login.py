@@ -190,3 +190,47 @@ def test_remember_without_encryption_key_gives_503(env):
     c = make_client(env, key="")
     r = c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw", "remember": True})
     assert r.status_code == 503
+
+
+def test_recommendations_and_forecast_columns(env):
+    from kb.pipeline.baselines import MODEL_MV
+
+    _, factory = env
+    with factory.begin() as s:
+        s.add(
+            models.Prediction(
+                model_version=MODEL_MV,
+                player_id="1",
+                made_on=date.today(),
+                target="market_value_pct",
+                horizon_days=3,
+                value=0.05,
+            )
+        )
+        s.add(
+            models.Recommendation(
+                day=date.today(),
+                action="sell",
+                player_id="1",
+                manager_id=ME,
+                rationale="r",
+                payload={"pred_3d": -0.05},
+            )
+        )
+        s.add(
+            models.Recommendation(
+                day=date.today(),
+                action="buy",
+                player_id="1",
+                manager_id="5",
+                rationale="not mine",
+                payload={},
+            )
+        )
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    rec = c.get("/api/recommendations").json()
+    assert [x["rationale"] for x in rec["sell"]] == ["r"] and rec["buy"] == []  # only my own
+    assert c.get("/api/squad").json()["players"][0]["pred_3d"] == 0.05
+    assert c.get("/api/market").json()["listings"][0]["pred_3d"] == 0.05
+    assert c.get("/api/model-quality").json()["model"] == MODEL_MV

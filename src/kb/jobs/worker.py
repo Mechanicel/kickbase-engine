@@ -11,6 +11,7 @@ from apscheduler.triggers.cron import CronTrigger
 from kb.collectors.kickbase_client import KickbaseClient
 from kb.collectors.models import Market
 from kb.pipeline.collect import collect_daily, collect_market, collect_matchday, values_updated
+from kb.pipeline.forecast import recommend, run_forecasts
 from kb.settings import load_settings
 from kb.storage.db import make_session_factory
 from kb.storage.raw import raw_hook
@@ -41,17 +42,32 @@ def job_collect_daily(wait_minutes: int = 10, max_tries: int = 6) -> None:
                     "Market values updated, starting collect_daily: %s",
                     collect_daily(client, factory),
                 )
+                _forecast(factory)
                 return
             log.warning("Update not done yet (attempt %d/%d)", attempt, max_tries)
             time.sleep(wait_minutes * 60)
         log.error("Market value update not detected, running collect_daily anyway")
         collect_daily(client, factory)
+        _forecast(factory)
+
+
+def _forecast(factory) -> None:
+    """Forecasts must never make the collection job fail: log and carry on."""
+    try:
+        log.info("forecast: %s", run_forecasts(factory))
+    except Exception:
+        log.exception("forecast failed")
 
 
 def job_collect_market() -> None:
     factory = make_session_factory()
     with _client(factory) as client:
         log.info("collect_market: %s", collect_market(client, factory))
+    try:  # the market changed: refresh the recommendations (database only)
+        with factory.begin() as s:
+            log.info("recommend: %s", recommend(s))
+    except Exception:
+        log.exception("recommend failed")
 
 
 def job_collect_matchday() -> None:

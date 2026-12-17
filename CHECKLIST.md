@@ -57,11 +57,12 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [ ] Team names instead of team ids in the UI (needs the team name from the player details endpoint)
 
 ## Phase 2: Baselines
-- [ ] Market value: momentum (trend of the last 3 days)
-- [ ] Points: average of the last 5 games × starting-eleven probability
-- [ ] `build_features`, `predict`, `recommend` jobs
-- [ ] First buy/sell list (API, visible in the dashboard)
-- [ ] Evaluation: direction hit rate, mean error
+- [x] Market value: momentum; the backtest preferred the last day (damped) over the 3-day mean, see `docs/baselines.md`
+- [x] Points: mean of the last 5 played games × share of games played (beats last game and career mean)
+- [x] `build_features`, `predict`, `recommend` (run after `collect_daily`; `recommend` also after every market collection; `kb run forecast`)
+- [x] First buy/sell list per user (API + "Recommendations" tab; forecast column in squad and market)
+- [x] Evaluation: `kb run evaluate` (backtest) and live check of stored forecasts (`/api/model-quality`)
+- [ ] Re-check the baselines after a few weeks of live forecasts (the live quality numbers fill up day by day)
 
 ## Phase 3: Models
 - [ ] LightGBM market value (features: 1/3/7-day change, points, start rate, status, days to next game, level, position, club)

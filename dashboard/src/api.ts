@@ -13,6 +13,8 @@ export interface PlayerRow {
   status: number;
   market_value: number;
   mv_change_day: number | null;
+  pred_1d: number | null;
+  pred_3d: number | null;
 }
 export interface SquadPlayer extends PlayerRow {
   points: number;
@@ -29,6 +31,24 @@ export interface LeagueManager {
   name: string;
   players: number;
   squad_value: number;
+}
+export interface Recommendation {
+  player_id: string;
+  name: string;
+  rationale: string;
+  price: number;
+  pred_1d: number;
+  pred_3d: number;
+  expected_gain: number;
+}
+export interface Recommendations {
+  day: string | null;
+  buy: Recommendation[];
+  sell: Recommendation[];
+}
+export interface Quality {
+  model: string;
+  horizons: Record<string, { n: number; direction_hit: number | null; mae: number | null }>;
 }
 export interface History {
   name: string;
@@ -77,5 +97,7 @@ export const api = {
   market: () => request<{ fetched_at: string | null; listings: Listing[] }>("/api/market"),
   league: () =>
     request<{ snapshot_date: string | null; managers: LeagueManager[] }>("/api/league"),
+  recommendations: () => request<Recommendations>("/api/recommendations"),
+  quality: () => request<Quality>("/api/model-quality"),
   history: (id: string, days = 92) => request<History>(`/api/players/${id}/history?days=${days}`),
 };

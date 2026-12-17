@@ -1,9 +1,18 @@
 import { useEffect, useState } from "react";
-import { api, type History, type LeagueManager, type Listing, type Me, type SquadPlayer } from "./api";
-import { change, money, POSITION, timeLeft } from "./format";
+import {
+  api,
+  type History,
+  type LeagueManager,
+  type Listing,
+  type Me,
+  type Recommendation,
+  type SquadPlayer,
+} from "./api";
+import { change, money, pct, POSITION, timeLeft } from "./format";
 import LineChart from "./LineChart";
 
-type Tab = "squad" | "market" | "league";
+type Tab = "tips" | "squad" | "market" | "league";
+const TAB_LABEL: Record<Tab, string> = { tips: "Recommendations", squad: "My squad", market: "Market", league: "League" };
 
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
@@ -26,7 +35,7 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
 const trendClass = (v: number | null) => (v == null || v === 0 ? "" : v > 0 ? "up" : "down");
 
 export default function Dashboard({ me, onLogout }: { me: Me; onLogout: () => void }) {
-  const [tab, setTab] = useState<Tab>("squad");
+  const [tab, setTab] = useState<Tab>("tips");
   const [selected, setSelected] = useState<{ id: string; name: string } | null>(null);
 
   return (
@@ -34,9 +43,9 @@ export default function Dashboard({ me, onLogout }: { me: Me; onLogout: () => vo
       <header>
         <h1>Kickbase Engine</h1>
         <nav>
-          {(["squad", "market", "league"] as Tab[]).map((t) => (
+          {(["tips", "squad", "market", "league"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "squad" ? "My squad" : t === "market" ? "Market" : "League"}
+              {TAB_LABEL[t]}
             </button>
           ))}
         </nav>
@@ -48,11 +57,79 @@ export default function Dashboard({ me, onLogout }: { me: Me; onLogout: () => vo
         </div>
       </header>
       <main>
+        {tab === "tips" && <Tips onSelect={setSelected} />}
         {tab === "squad" && <Squad onSelect={setSelected} />}
         {tab === "market" && <Market onSelect={setSelected} />}
         {tab === "league" && <League />}
         {selected && <PlayerPanel id={selected.id} name={selected.name} onClose={() => setSelected(null)} />}
       </main>
+    </div>
+  );
+}
+
+function TipList({
+  title,
+  empty,
+  items,
+  onSelect,
+}: {
+  title: string;
+  empty: string;
+  items: Recommendation[];
+  onSelect: (p: { id: string; name: string }) => void;
+}) {
+  return (
+    <section>
+      <h2>{title}</h2>
+      {items.length === 0 ? (
+        <p className="muted">{empty}</p>
+      ) : (
+        <ul className="tips">
+          {items.map((r) => (
+            <li key={r.player_id} onClick={() => onSelect({ id: r.player_id, name: r.name })}>
+              <strong>{r.name}</strong>
+              <span className={trendClass(r.pred_3d)}>{pct(r.pred_3d)} in 3 days</span>
+              <span className="muted">{money(r.price)}</span>
+              <p className="muted small">{r.rationale}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => void }) {
+  const tips = useLoad(() => api.recommendations(), []);
+  const quality = useLoad(() => api.quality(), []);
+  if (tips.error) return <p className="error">{tips.error}</p>;
+  if (!tips.data) return <p className="muted">Loading…</p>;
+  const q = quality.data?.horizons["3"];
+  return (
+    <div className="tips-page">
+      <p className="muted">
+        {tips.data.day ? `Recommendations of ${tips.data.day}.` : "No recommendations yet."} Simple trend rule: the
+        latest daily change of the market value is carried forward. Suggestions only; nothing is bought or sold
+        automatically.
+      </p>
+      <TipList
+        title="Buy"
+        empty="No player on the market is both affordable for your budget and forecast to rise clearly."
+        items={tips.data.buy}
+        onSelect={onSelect}
+      />
+      <TipList
+        title="Sell"
+        empty="No player in your squad is forecast to fall clearly."
+        items={tips.data.sell}
+        onSelect={onSelect}
+      />
+      <p className="muted small">
+        Forecast quality, checked against what really happened:{" "}
+        {q && q.n > 0
+          ? `${q.n} forecasts so far, direction right in ${((q.direction_hit ?? 0) * 100).toFixed(0)} % of cases, mean error ${((q.mae ?? 0) * 100).toFixed(1)} percentage points (3 days).`
+          : "not enough days collected yet."}
+      </p>
     </div>
   );
 }
@@ -74,6 +151,7 @@ function Squad({ onSelect }: { onSelect: (p: { id: string; name: string }) => vo
             <th>Pos</th>
             <th className="num">Value</th>
             <th className="num">Day</th>
+            <th className="num">Forecast 3 d</th>
             <th className="num">Gain/loss</th>
             <th className="num">Points</th>
             <th className="num">Avg</th>
@@ -89,6 +167,7 @@ function Squad({ onSelect }: { onSelect: (p: { id: string; name: string }) => vo
               <td>{POSITION[p.position] ?? p.position}</td>
               <td className="num">{money(p.market_value)}</td>
               <td className={`num ${trendClass(p.mv_change_day)}`}>{change(p.mv_change_day)}</td>
+              <td className={`num ${trendClass(p.pred_3d)}`}>{pct(p.pred_3d)}</td>
               <td className={`num ${trendClass(p.mv_gain_loss)}`}>{change(p.mv_gain_loss)}</td>
               <td className="num">{p.points}</td>
               <td className="num">{p.avg_points}</td>
@@ -117,6 +196,7 @@ function Market({ onSelect }: { onSelect: (p: { id: string; name: string }) => v
             <th className="num">Price</th>
             <th className="num">Value</th>
             <th className="num">Day</th>
+            <th className="num">Forecast 3 d</th>
             <th className="num">Offers</th>
             <th>Expires in</th>
           </tr>
@@ -132,6 +212,7 @@ function Market({ onSelect }: { onSelect: (p: { id: string; name: string }) => v
               <td className="num">{money(p.price)}</td>
               <td className="num">{money(p.market_value)}</td>
               <td className={`num ${trendClass(p.mv_change_day)}`}>{change(p.mv_change_day)}</td>
+              <td className={`num ${trendClass(p.pred_3d)}`}>{pct(p.pred_3d)}</td>
               <td className="num">{p.offer_count}</td>
               <td>{timeLeft(p.expires_at)}</td>
             </tr>

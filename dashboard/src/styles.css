@@ -65,3 +65,12 @@ tbody tr:hover { background: var(--surface); }
 .chart { width: 100%; height: auto; }
 .chart .line { stroke: var(--accent); stroke-width: 2; }
 .chart .axis { fill: var(--muted); font-size: 11px; }
+
+.tips { list-style: none; margin: 0.6rem 0 1.4rem; padding: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.tips li {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0.7rem 0.9rem;
+  display: grid; grid-template-columns: 1fr auto auto; gap: 0.2rem 1rem; cursor: pointer;
+}
+.tips li:hover { border-color: var(--accent); }
+.tips li p { grid-column: 1 / -1; margin: 0; }
+.tips-page section + section { margin-top: 1rem; }
