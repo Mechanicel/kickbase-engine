@@ -1,0 +1,167 @@
+"""Data model: raw -> core -> derived (see playbook). Each layer can be rebuilt from the previous one."""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    Text,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# --- raw ---------------------------------------------------------------
+class RawResponse(Base):
+    __tablename__ = "raw_response"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    endpoint: Mapped[str] = mapped_column(Text)
+    params: Mapped[dict] = mapped_column(JSONB, default=dict)
+    status: Mapped[int] = mapped_column(Integer)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    body: Mapped[dict | list] = mapped_column(JSONB)
+
+    __table_args__ = (Index("ix_raw_response_endpoint_fetched", "endpoint", "fetched_at"),)
+
+
+# --- core --------------------------------------------------------------
+class Player(Base):
+    __tablename__ = "player"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    first_name: Mapped[str] = mapped_column(Text, default="")
+    last_name: Mapped[str] = mapped_column(Text)
+    team_id: Mapped[str] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer)
+    status: Mapped[int] = mapped_column(Integer)  # 0 = fit
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class MarketValueDaily(Base):
+    __tablename__ = "market_value_daily"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    market_value: Mapped[int] = mapped_column(BigInteger)
+    change_day: Mapped[int | None] = mapped_column(
+        BigInteger
+    )  # vs. previous day, computed from history
+
+
+class Fixture(Base):
+    __tablename__ = "fixture"
+
+    match_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    season: Mapped[str] = mapped_column(Text)
+    matchday: Mapped[int] = mapped_column(Integer)
+    home_id: Mapped[str] = mapped_column(Text)
+    away_id: Mapped[str] = mapped_column(Text)
+    kickoff: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    home_goals: Mapped[int | None] = mapped_column(Integer)
+    away_goals: Mapped[int | None] = mapped_column(Integer)
+
+
+class MatchPerformance(Base):
+    __tablename__ = "match_performance"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    match_id: Mapped[str] = mapped_column(ForeignKey("fixture.match_id"), primary_key=True)
+    points: Mapped[int | None] = mapped_column(Integer)  # NULL = did not play / not yet played
+    minutes: Mapped[str | None] = mapped_column(Text)  # Rohtext wie "92'"
+    team_id: Mapped[str | None] = mapped_column(Text)
+
+
+class MarketListing(Base):
+    """Observation: the player was on the market at fetched_at."""
+
+    __tablename__ = "market_listing"
+
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    price: Mapped[int] = mapped_column(BigInteger)
+    market_value: Mapped[int] = mapped_column(BigInteger)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    offer_count: Mapped[int] = mapped_column(Integer, default=0)
+    start_prob: Mapped[int | None] = mapped_column(Integer)
+
+
+class MyBudget(Base):
+    __tablename__ = "my_budget"
+
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    budget: Mapped[int] = mapped_column(BigInteger)
+
+
+class Manager(Base):
+    __tablename__ = "manager"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    is_me: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SquadSnapshot(Base):
+    """Squad of a manager (including your own) per day."""
+
+    __tablename__ = "squad_snapshot"
+
+    snapshot_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    manager_id: Mapped[str] = mapped_column(ForeignKey("manager.id"), primary_key=True)
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    market_value: Mapped[int] = mapped_column(BigInteger)
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    avg_points: Mapped[int] = mapped_column(Integer, default=0)
+    mv_gain_loss: Mapped[int | None] = mapped_column(BigInteger)
+
+
+# --- derived -----------------------------------------------------------
+class FeaturesDaily(Base):
+    __tablename__ = "features_daily"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    features: Mapped[dict] = mapped_column(JSONB)
+
+
+class Prediction(Base):
+    __tablename__ = "prediction"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    model_version: Mapped[str] = mapped_column(Text)
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"))
+    made_on: Mapped[date] = mapped_column(Date)
+    target: Mapped[str] = mapped_column(Text)  # z. B. "market_value_pct", "points"
+    horizon_days: Mapped[int] = mapped_column(Integer)
+    value: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (Index("ix_prediction_player_made", "player_id", "made_on"),)
+
+
+class Recommendation(Base):
+    __tablename__ = "recommendation"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    day: Mapped[date] = mapped_column(Date)
+    action: Mapped[str] = mapped_column(Text)  # buy | sell | lineup
+    player_id: Mapped[str | None] = mapped_column(ForeignKey("player.id"))
+    rationale: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict] = mapped_column(JSONB, default=dict)  # z. B. Gebot, Aufstellung
+    outcome: Mapped[dict | None] = mapped_column(JSONB)  # later result
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -1,0 +1,50 @@
+# kickbase-engine: database and worker. Credentials only from .env (see .env.example).
+# Start everything: docker compose up -d --build   ·   DB only (local development): docker compose up -d db
+# Status: docker compose ps   ·   Logs: docker compose logs -f worker   ·   Stop: docker compose down
+name: kickbase-engine
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is missing in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is missing in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is missing in .env}
+      TZ: ${TZ:-Europe/Berlin}
+      PGTZ: ${TZ:-Europe/Berlin}
+    ports:
+      # reachable locally only
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # named Docker volume (not in the project folder / OneDrive)
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: sh -c "alembic upgrade head && kb worker"
+    env_file: .env
+    environment:
+      POSTGRES_HOST: db
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # SCAFFOLD (later): API for the dashboard.
+  # api:
+  #   build: .
+  #   command: kb api
+  #   env_file: .env
+  #   environment: { POSTGRES_HOST: db, API_HOST: 0.0.0.0 }
+  #   ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
+  #   depends_on: { db: { condition: service_healthy } }
+  #   restart: unless-stopped
+
+volumes:
+  pgdata:

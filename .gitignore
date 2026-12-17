@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+# Build
+build/
+dist/
+_skbuild/
+kernel/build/
+vcpkg_installed/
+# Secrets & data
+.env
+*.pem
+data/models/*
+!data/models/.gitkeep
+CLAUDE.local.md
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+data/samples/
+main.py
+.env.*
+!.env.example

@@ -1,0 +1,4 @@
+# SCAFFOLD (phase 1): build kernel + GoogleTest/Catch2 (ASan/UBSan), pytest, ruff
+name: ci
+on: [push, pull_request]
+jobs: {}

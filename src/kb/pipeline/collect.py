@@ -1,0 +1,80 @@
+"""collect_daily: fetch data, secure the raw responses, fill the core tables."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from kb.collectors.kickbase_client import KickbaseClient
+from kb.collectors.models import (
+    Budget,
+    Market,
+    MarketValueHistory,
+    PlayerPerformance,
+    Ranking,
+    Squad,
+)
+from kb.storage import repo
+
+log = logging.getLogger(__name__)
+
+
+def collect_daily(
+    client: KickbaseClient, factory: sessionmaker[Session], *, history_days: int = 92
+) -> dict:
+    """Market, budget, all squads of the league, then history + performance for each known player."""
+    now = datetime.now(UTC)
+    today = now.date()
+    market = Market.model_validate(client.market())
+    budget = Budget.model_validate(client.budget())
+    ranking = Ranking.model_validate(client.ranking())
+    my_id = client.me_user_id()
+    with factory.begin() as s:
+        repo.save_market(s, market, now)
+        repo.save_budget(s, budget, now)
+        repo.save_managers(s, ranking.managers, my_id)
+
+    player_ids = {i.player_id for i in market.items}
+    for mgr in ranking.managers:
+        squad = Squad.model_validate(client.squad(mgr.manager_id))
+        with factory.begin() as s:
+            repo.save_squad(s, squad, today)
+        player_ids |= {p.player_id for p in squad.players}
+
+    for pid in sorted(player_ids):
+        hist = MarketValueHistory.parse(client.market_value_history(pid, history_days))
+        perf = PlayerPerformance.model_validate(client.performance(pid))
+        with factory.begin() as s:
+            repo.save_market_value_history(s, pid, hist)
+            repo.save_performance(s, pid, perf)
+        log.info("Player %s stored", pid)
+    return {
+        "managers": len(ranking.managers),
+        "players": len(player_ids),
+        "market_players": len(market.items),
+        "budget": budget.budget,
+    }
+
+
+def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> dict:
+    """Light run (several times a day): market and budget only."""
+    now = datetime.now(UTC)
+    market = Market.model_validate(client.market())
+    budget = Budget.model_validate(client.budget())
+    with factory.begin() as s:
+        repo.save_market(s, market, now)
+        repo.save_budget(s, budget, now)
+    return {"market_players": len(market.items), "budget": budget.budget}
+
+
+def values_updated(market: Market, *, now: datetime | None = None) -> bool:
+    """True if today's market value update has already happened.
+
+    `mv_update_at` is the time of the *next* update. If it is more than 12 h in the
+    future, today's update is done (assumption from observation; meant for the evening run).
+    """
+    now = now or datetime.now(UTC)
+    hours = (market.mv_update_at - now).total_seconds() / 3600
+    return hours > 12

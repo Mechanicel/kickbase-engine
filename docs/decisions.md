@@ -1,0 +1,14 @@
+# Decisions
+
+| Topic | Status |
+|---|---|
+| C++ kernel + Python shell | decided |
+| Database | PostgreSQL 17, its own container in the project compose (not another project's instance) |
+| Focus | trading and lineup equally |
+| Leagues | 1 league, season mode (women's Bundesliga) |
+| Buying/selling | the engine should trade itself (phase 4; dry run as default, limits, kill switch) |
+| Output | dashboard only, no Telegram/ntfy |
+| History | no notable data yet; the API provides 92/365 days of market value history |
+| Repo | public on GitHub; no infra details or secrets; written in English |
+| Deployment | Ansible role in a private infra repo clones this repo and writes `.env` from an ansible-vault encrypted file |
+| VM | Debian 13 cloud image + cloud-init, provider bpg/proxmox, already exists |

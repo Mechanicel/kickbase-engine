@@ -1,0 +1,9 @@
+.venv/
+.git/
+.env
+.idea/
+data/
+notebooks/
+CLAUDE.local.md
+__pycache__/
+*.pyc

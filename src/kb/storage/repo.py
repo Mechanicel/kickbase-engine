@@ -1,0 +1,144 @@
+"""Idempotent write functions (upserts) for the core layer."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from kb.collectors.models import Budget, Market, MarketValueHistory, PlayerPerformance
+from kb.storage import models as m
+
+
+def _upsert(s: Session, table, rows: list[dict], keys: list[str]) -> None:
+    if not rows:
+        return
+    stmt = insert(table).values(rows)
+    update = {c.name: stmt.excluded[c.name] for c in table.columns if c.name not in keys}
+    stmt = (
+        stmt.on_conflict_do_update(index_elements=keys, set_=update)
+        if update
+        else (stmt.on_conflict_do_nothing(index_elements=keys))
+    )
+    s.execute(stmt)
+
+
+def save_market(s: Session, market: Market, fetched_at: datetime) -> None:
+    players = [
+        {
+            "id": i.player_id,
+            "first_name": i.first_name,
+            "last_name": i.last_name,
+            "team_id": i.team_id,
+            "position": i.position,
+            "status": i.status,
+        }
+        for i in market.items
+    ]
+    _upsert(s, m.Player.__table__, players, ["id"])
+    listings = [
+        {
+            "fetched_at": fetched_at,
+            "player_id": i.player_id,
+            "price": i.price,
+            "market_value": i.market_value,
+            "expires_at": fetched_at + timedelta(seconds=i.expires_in_s),
+            "offer_count": i.offer_count,
+            "start_prob": i.start_prob,
+        }
+        for i in market.items
+    ]
+    _upsert(s, m.MarketListing.__table__, listings, ["fetched_at", "player_id"])
+
+
+def save_budget(s: Session, budget: Budget, fetched_at: datetime) -> None:
+    _upsert(
+        s,
+        m.MyBudget.__table__,
+        [{"fetched_at": fetched_at, "budget": budget.budget}],
+        ["fetched_at"],
+    )
+
+
+def save_market_value_history(s: Session, player_id: str, hist: MarketValueHistory) -> None:
+    rows, prev = [], None
+    for p in hist.points:
+        mv = int(p.market_value)
+        rows.append(
+            {
+                "player_id": player_id,
+                "day": p.day,
+                "market_value": mv,
+                "change_day": None if prev is None else mv - prev,
+            }
+        )
+        prev = mv
+    _upsert(s, m.MarketValueDaily.__table__, rows, ["player_id", "day"])
+
+
+def save_performance(s: Session, player_id: str, perf: PlayerPerformance) -> None:
+    fixtures, perfs = {}, []
+    for comp in perf.competitions:
+        for x in comp.matches:
+            fixtures[x.match_id] = {
+                "match_id": x.match_id,
+                "season": comp.season,
+                "matchday": x.matchday,
+                "home_id": x.home_id,
+                "away_id": x.away_id,
+                "kickoff": x.kickoff,
+                "home_goals": x.home_goals,
+                "away_goals": x.away_goals,
+            }
+            perfs.append(
+                {
+                    "player_id": player_id,
+                    "match_id": x.match_id,
+                    "points": x.points,
+                    "minutes": x.minutes,
+                    "team_id": x.team_id,
+                }
+            )
+    _upsert(s, m.Fixture.__table__, list(fixtures.values()), ["match_id"])
+    _upsert(s, m.MatchPerformance.__table__, perfs, ["player_id", "match_id"])
+
+
+def save_managers(s: Session, managers: list, my_id: str | None) -> None:
+    rows = [{"id": x.manager_id, "name": x.name, "is_me": x.manager_id == my_id} for x in managers]
+    _upsert(s, m.Manager.__table__, rows, ["id"])
+
+
+def save_squad(s: Session, squad, day) -> None:
+    players = [
+        {
+            "id": p.player_id,
+            "first_name": "",
+            "last_name": p.last_name,
+            "team_id": p.team_id,
+            "position": p.position,
+            "status": p.status,
+        }
+        for p in squad.players
+    ]
+    # do not overwrite first names if already known from the market
+    if players:
+        stmt = insert(m.Player.__table__).values(players)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["id"],
+            set_={c: stmt.excluded[c] for c in ("last_name", "team_id", "position", "status")},
+        )
+        s.execute(stmt)
+    rows = [
+        {
+            "snapshot_date": day,
+            "manager_id": squad.manager_id,
+            "player_id": p.player_id,
+            "market_value": p.market_value,
+            "points": p.points,
+            "avg_points": p.avg_points,
+            "mv_gain_loss": p.mv_gain_loss,
+        }
+        for p in squad.players
+    ]
+    _upsert(s, m.SquadSnapshot.__table__, rows, ["snapshot_date", "manager_id", "player_id"])

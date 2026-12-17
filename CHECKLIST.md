@@ -1,0 +1,87 @@
+# Checklist (from the playbook)
+
+Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1 first: every day without collecting is missing as training data later.
+
+## Phase 0: Preparation
+- [ ] Read Kickbase terms regarding automation/auto-trading: the risk of an account ban is the owner's
+- [x] Read the playbook, created folder structure and scaffold
+- [x] Inspected the Terraform repo: provider `bpg/proxmox`, VM `kickbase` exists (details in `CLAUDE.local.md`)
+- [x] Answer the open questions below
+- [ ] Create the Git repo (public, GitHub); check beforehand that nothing private is inside
+- [x] Fetch the OpenAPI file from kevinskyba/kickbase-api-doc, confirm the endpoints needed
+
+## Phase 1: Collect data (1 to 2 weekends)
+**Client**
+- [x] `collectors/kickbase_client`: login (`POST /v4/user/login`, token `tkn`), httpx, retries, timeouts, pauses
+- [~] pydantic v2 models (market, budget, history, performance, ranking, squad done; league table, player details open)
+- [x] Load the market value history per player once (the API provides 92/365 days)
+
+**Storage**
+- [x] Postgres 17, SQLAlchemy + Alembic (migrations 0001, 0002)
+- [x] `raw_response` (JSONB, timestamp)
+- [x] core: `player`, `market_value_daily`, `match_performance`, `fixture`, `market_listing`, `my_budget`, `manager`, `squad_snapshot` (squads of all managers)
+- [x] derived (tables created, empty): `features_daily`, `prediction`, `recommendation`
+
+**Jobs**
+- [x] CLI `kb run collect`, `kb worker` (APScheduler)
+- [x] `collect_daily` 22:30 Europe/Berlin (checks whether values were updated, otherwise retries)
+- [x] `collect_market` 3 times a day
+- [ ] `collect_matchday` after the matchday
+
+**Kernel scaffold**
+- [ ] CMake + vcpkg (Eigen, LightGBM, maybe OR-Tools), pybind11 module, `scikit-build-core`
+- [ ] A dummy call Python → C++ works; `uv pip install .` builds the kernel
+- [ ] GoogleTest/Catch2 + `kbcore-bench` skeleton
+
+**Deployment**
+- [~] `Dockerfile`: runtime image done; kernel stage follows with the kernel
+- [x] `docker-compose.yml`: Postgres 17 service `db`
+- [~] `docker-compose.yml`: worker done, api follows
+- [~] Ansible role `kickbase_app` (private infra repo): clone, `.env` from vault file, `docker compose up -d --build`; not applied yet
+- [ ] Check VM: Docker installed, resources 2 vCPU / 4 GB / 30 GB are enough
+- [ ] `pg_dump` backup to the existing backup target
+- [ ] CI: build, tests, ASan/UBSan, ruff, pytest
+- [ ] **First daily run in production**
+
+## Phase 2: Baselines
+- [ ] Market value: momentum (trend of the last 3 days)
+- [ ] Points: average of the last 5 games × starting-eleven probability
+- [ ] `build_features`, `predict`, `recommend` jobs
+- [ ] First buy/sell list (API, visible in the dashboard)
+- [ ] Evaluation: direction hit rate, mean error
+
+## Phase 3: Models
+- [ ] LightGBM market value (features: 1/3/7-day change, points, start rate, status, days to next game, level, position, club)
+- [ ] LightGBM points (opponent strength, home/away)
+- [ ] Time-based validation
+- [ ] Adopt a model only if it beats the baseline (`retrain` weekly on Monday)
+- [ ] Inference in the kernel (LightGBM C API)
+
+## Phase 4: Decisions
+- [ ] Transfer valuation: expected gain, bid suggestion, ranking
+- [ ] Sell logic, budget must never be negative on matchday
+- [ ] Auto-trading `trading/`: dry-run as default, limits (budget, max per day/bid), kill switch, action log; go live only after weeks of successful dry runs
+- [ ] Lineup optimizer (integer programming, formation/positions) in the kernel
+- [ ] Monte Carlo simulation of matchdays
+- [ ] `lineup` job 90 min before kickoff
+- [ ] Review: which recommendations paid off
+
+## Phase 5: Dashboard and extra sources
+- [ ] React + TypeScript dashboard (read-only access to the API); possibly earlier than phase 5 since it is the only output channel
+- [ ] Extra sources: line-ups/injuries (Ligainsider, kicker), fixtures, betting odds, each with its own collector
+
+## Open questions (from the playbook)
+- [x] 1. Trading and lineup equally
+- [x] 2. 1 league, season mode
+- [x] 3. The engine should buy and sell itself (phase 4, dry run/limits/kill switch)
+- [x] 4. PostgreSQL 17 as its own container in the project compose
+- [x] 5. `bpg/proxmox`; VM 111 uses a Debian 13 cloud image with cloud-init, Docker via Ansible
+- [x] 6. Dashboard only (so the dashboard moves forward)
+- [x] 7. No notable data yet
+- [x] 8. Public GitHub repo (do not commit secrets/IPs)
+
+## Assumptions to confirm
+- [x] Season mode, 1 league
+- [ ] Only the owner uses the engine, with their own account
+- [ ] One main run per day; the player count (women's Bundesliga, far fewer than 500) fits easily in one process
+- [ ] Backup target: Proxmox Backup Server or similar

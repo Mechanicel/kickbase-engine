@@ -1,0 +1,79 @@
+"""Scheduler: runs the jobs at fixed times (Europe/Berlin)."""
+
+from __future__ import annotations
+
+import logging
+import time
+
+from apscheduler.schedulers.blocking import BlockingScheduler
+from apscheduler.triggers.cron import CronTrigger
+
+from kb.collectors.kickbase_client import KickbaseClient
+from kb.collectors.models import Market
+from kb.pipeline.collect import collect_daily, collect_market, values_updated
+from kb.settings import load_settings
+from kb.storage.db import make_session_factory
+from kb.storage.raw import raw_hook
+
+log = logging.getLogger(__name__)
+TZ = "Europe/Berlin"
+
+
+def _client(factory):
+    s = load_settings()
+    return KickbaseClient(
+        s.kickbase_email,
+        s.kickbase_password.get_secret_value(),
+        s.kickbase_league_id,
+        min_interval=1.5,
+        on_response=raw_hook(factory),
+    )
+
+
+def job_collect_daily(wait_minutes: int = 10, max_tries: int = 6) -> None:
+    """22:30: waits until the market value update is done, then runs the full collection."""
+    factory = make_session_factory()
+    with _client(factory) as client:
+        for attempt in range(1, max_tries + 1):
+            if values_updated(Market.model_validate(client.market())):
+                log.info(
+                    "Market values updated, starting collect_daily: %s",
+                    collect_daily(client, factory),
+                )
+                return
+            log.warning("Update not done yet (attempt %d/%d)", attempt, max_tries)
+            time.sleep(wait_minutes * 60)
+        log.error("Market value update not detected, running collect_daily anyway")
+        collect_daily(client, factory)
+
+
+def job_collect_market() -> None:
+    factory = make_session_factory()
+    with _client(factory) as client:
+        log.info("collect_market: %s", collect_market(client, factory))
+
+
+def build_scheduler() -> BlockingScheduler:
+    sched = BlockingScheduler(timezone=TZ)
+    common = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
+    sched.add_job(
+        job_collect_daily,
+        CronTrigger(hour=22, minute=30, timezone=TZ),
+        id="collect_daily",
+        **common,
+    )
+    sched.add_job(
+        job_collect_market,
+        CronTrigger(hour="8,13,18", minute=5, timezone=TZ),
+        id="collect_market",
+        **common,
+    )
+    return sched
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    sched = build_scheduler()
+    for job in sched.get_jobs():
+        log.info("Scheduled: %s", job.id)
+    sched.start()
