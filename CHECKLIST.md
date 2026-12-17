@@ -41,7 +41,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Reverse proxy entry `kickbase.<home domain>` (home network only, wildcard certificate) -> api port 8000
 - [ ] Re-run the Ansible role so the VM gets the api service
 - [ ] Check VM: Docker installed, resources 2 vCPU / 4 GB / 30 GB are enough
-- [ ] `pg_dump` backup to the existing backup target
+- [x] Backups: intentionally none (owner's decision; the data can be re-fetched, only the daily history since the start is lost)
 - [~] CI workflow written (ruff, pytest, kernel with ASan/UBSan); not yet seen running on GitHub
 - [x] First full collection ran on the VM (5 managers, 78 players)
 - [ ] **First scheduled daily run in production** (expected 22:30)
@@ -87,4 +87,3 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Season mode, 1 league
 - [ ] Only the owner uses the engine, with their own account
 - [ ] One main run per day; the player count (women's Bundesliga, far fewer than 500) fits easily in one process
-- [ ] Backup target: Proxmox Backup Server or similar

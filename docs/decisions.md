@@ -12,3 +12,4 @@
 | Repo | public on GitHub; no infra details or secrets; written in English |
 | Deployment | Ansible role in a private infra repo clones this repo and writes `.env` from an ansible-vault encrypted file |
 | VM | Debian 13 cloud image + cloud-init, provider bpg/proxmox, already exists |
+| Backups | none, by decision of the owner |
