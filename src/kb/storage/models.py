@@ -53,6 +53,34 @@ class Player(Base):
     )
 
 
+class LeagueEvent(Base):
+    """Every entry of the league activity feed, unchanged (deduplicated by a content hash)."""
+
+    __tablename__ = "league_event"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_hash: Mapped[str] = mapped_column(Text, unique=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    type: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSONB)
+
+
+class LeagueTransfer(Base):
+    """Purchases and sales parsed from the feed. player_id has no foreign key: sold players may be unknown."""
+
+    __tablename__ = "league_transfer"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_hash: Mapped[str] = mapped_column(Text, unique=True)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    kind: Mapped[str] = mapped_column(Text)  # buy | sell
+    manager_name: Mapped[str] = mapped_column(Text)
+    player_id: Mapped[str] = mapped_column(Text, index=True)
+    player_name: Mapped[str] = mapped_column(Text, default="")
+    team_id: Mapped[str | None] = mapped_column(Text)
+    price: Mapped[int] = mapped_column(BigInteger)
+
+
 class Team(Base):
     __tablename__ = "team"
 

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from kb.collectors.kickbase_client import KickbaseClient
 from kb.collectors.models import (
+    ActivityFeed,
     Budget,
     Market,
     MarketValueHistory,
@@ -54,12 +55,39 @@ def collect_daily(
             repo.save_performance(s, pid, perf)
             repo.save_player_details(s, details, today)
         log.info("Player %s stored", pid)
+    activities = collect_activities(client, factory)
     return {
+        "activities": activities,
         "managers": len(ranking.managers),
         "players": len(player_ids),
         "market_players": len(market.items),
         "budget": budget.budget,
     }
+
+
+def collect_activities(
+    client: KickbaseClient,
+    factory: sessionmaker[Session],
+    *,
+    max_pages: int = 4,
+    stop_when_known: bool = True,
+) -> dict:
+    """Read the league activity feed page by page (newest first) and store new entries.
+
+    Daily use: stops at the first page without anything new. Backfill: reads until the feed is empty.
+    """
+    new_total, pages = 0, 0
+    for page in range(max_pages):
+        feed = ActivityFeed.model_validate(client.activities(start=page * 25))
+        if not feed.activities:
+            break
+        pages += 1
+        with factory.begin() as s:
+            new = repo.save_activities(s, feed)
+        new_total += new
+        if stop_when_known and new == 0:
+            break
+    return {"pages": pages, "new_events": new_total}
 
 
 def backfill_history(
@@ -86,7 +114,8 @@ def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> di
         repo.ensure_manager(s, my_id, client.user_name or my_id, is_me=True)
         repo.save_market(s, market, now)
         repo.save_budget(s, budget, now, my_id)
-    return {"market_players": len(market.items), "budget": budget.budget}
+    activities = collect_activities(client, factory, max_pages=2)
+    return {"market_players": len(market.items), "budget": budget.budget, "activities": activities}
 
 
 def values_updated(market: Market, *, now: datetime | None = None) -> bool:

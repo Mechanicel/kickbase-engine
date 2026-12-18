@@ -255,3 +255,47 @@ def test_save_player_details_updates_team_status_and_daily_row(env):
     c = make_client(env)
     c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
     assert c.get("/api/squad").json()["players"][0]["team_name"] == "Team Nine"
+
+
+def test_save_activities_is_idempotent_and_parses_transfers(env):
+    from kb.collectors.models import ActivityFeed
+    from kb.pipeline.evaluate import bid_premiums
+    from kb.storage import repo
+
+    _, factory = env
+    feed = ActivityFeed.model_validate(
+        {
+            "af": [
+                {
+                    "dt": "2026-12-17T10:00:00Z",
+                    "t": 15,
+                    "data": {
+                        "t": 1,
+                        "byr": "me",
+                        "pi": "1",
+                        "pn": "A B",
+                        "tid": "9",
+                        "trp": 10_500,
+                    },
+                },
+                {"dt": "2026-12-17T11:00:00Z", "t": 3, "data": {"pi": "1", "mv": 10_000}},
+            ]
+        }
+    )
+    with factory.begin() as s:
+        assert repo.save_activities(s, feed) == 2
+    with factory.begin() as s:
+        assert repo.save_activities(s, feed) == 0  # nothing new the second time
+    with factory() as s:
+        assert s.scalar(select(models.LeagueEvent.id).limit(1)) is not None
+        assert len(s.scalars(select(models.LeagueTransfer)).all()) == 1
+        # value 10 000 dated 2026-12-16 was valid at 11:00 Berlin on 17 Dec -> premium 5 %
+    with factory.begin() as s:
+        s.add(
+            models.MarketValueDaily(
+                player_id="1", day=date(2026, 12, 16), market_value=10_000, change_day=0
+            )
+        )
+    with factory() as s:
+        r = bid_premiums(s)
+        assert r["usable"] == 1 and round(r["median"], 4) == 0.05

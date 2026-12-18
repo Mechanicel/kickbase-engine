@@ -157,3 +157,32 @@ class PlayerDetails(_Model):
     )  # guess: starting-eleven probability, 1 (likely) .. 5
     mc: int | None = Field(None)  # meaning unknown, kept in `extra`
     cv: int | None = Field(None)  # meaning unknown (close to the market value), kept in `extra`
+
+
+class Activity(_Model):
+    """One entry of the league activities feed (type 15 = transfer, 3 = player put on the market, ...)."""
+
+    occurred_at: datetime = Field(alias="dt")
+    type: int = Field(alias="t")
+    data: dict = Field(default_factory=dict)
+
+    def transfer(self) -> dict | None:
+        """Transfer details if this is a purchase (data.t == 1) or a sale (data.t == 2)."""
+        if self.type != 15:
+            return None
+        kind = {1: "buy", 2: "sell"}.get(self.data.get("t"))
+        who = self.data.get("byr") if kind == "buy" else self.data.get("slr")
+        if kind is None or who is None or "pi" not in self.data or "trp" not in self.data:
+            return None
+        return {
+            "kind": kind,
+            "manager_name": who,
+            "player_id": str(self.data["pi"]),
+            "player_name": self.data.get("pn", ""),
+            "team_id": str(self.data["tid"]) if "tid" in self.data else None,
+            "price": int(self.data["trp"]),
+        }
+
+
+class ActivityFeed(_Model):
+    activities: list[Activity] = Field(alias="af")

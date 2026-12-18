@@ -5,6 +5,8 @@ from __future__ import annotations
 import statistics as st
 from collections import defaultdict
 from collections.abc import Callable
+from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -101,3 +103,51 @@ def backtest_points(games: dict[str, list[Game]], *, now) -> dict:
         "mae_last_game": st.mean(ae_last),
         "mae_career_mean": st.mean(ae_mean),
     }
+
+
+BERLIN = ZoneInfo("Europe/Berlin")
+
+
+def value_day_in_effect(moment) -> object:
+    """Date of the daily market value point that applied at `moment` (values change at ~22:00 Berlin
+    time; the point dated D is valid from D 22:00)."""
+    local = moment.astimezone(BERLIN)
+    return local.date() if local.hour >= 22 else local.date() - timedelta(days=1)
+
+
+def bid_premiums(s: Session) -> dict:
+    """How far above the market value did managers pay in purchases? (price / value - 1)
+
+    Only purchases of players whose market value history we have can be used."""
+    values = {
+        (pid, day): float(v)
+        for pid, day, v in s.execute(
+            select(
+                m.MarketValueDaily.player_id,
+                m.MarketValueDaily.day,
+                m.MarketValueDaily.market_value,
+            )
+        )
+        if v > 0
+    }
+    buys = s.execute(
+        select(
+            m.LeagueTransfer.occurred_at, m.LeagueTransfer.player_id, m.LeagueTransfer.price
+        ).where(m.LeagueTransfer.kind == "buy")
+    ).all()
+    prem = []
+    for at, pid, price in buys:
+        v = values.get((pid, value_day_in_effect(at)))
+        if v:
+            prem.append(price / v - 1)
+    out = {"buys": len(buys), "usable": len(prem)}
+    if prem:
+        q = st.quantiles(prem, n=10) if len(prem) >= 10 else []
+        out |= {
+            "median": st.median(prem),
+            "mean": st.mean(prem),
+            "share_at_value": sum(abs(p) < 0.0005 for p in prem) / len(prem),
+            "deciles": q,
+            "max": max(prem),
+        }
+    return out

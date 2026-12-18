@@ -108,3 +108,58 @@ def test_series_split_on_zero_values_and_gaps():
             return R()
 
     assert ev.market_value_series(FakeSession()) == {"p": [100.0, 110.0, 120.0]}
+
+
+def test_activity_transfer_parsing():
+    from kb.collectors.models import ActivityFeed
+
+    feed = ActivityFeed.model_validate(
+        {
+            "af": [
+                {
+                    "dt": "2026-12-17T12:16:00Z",
+                    "t": 15,
+                    "data": {"t": 1, "byr": "A", "pi": "7", "pn": "X", "tid": "9", "trp": 100},
+                },
+                {
+                    "dt": "2026-12-17T12:17:00Z",
+                    "t": 15,
+                    "data": {"t": 2, "slr": "B", "pi": "8", "pn": "Y", "trp": 50},
+                },
+                {"dt": "2026-12-17T12:18:00Z", "t": 3, "data": {"pi": "9", "mv": 5}},
+                {
+                    "dt": "2026-12-17T12:19:00Z",
+                    "t": 15,
+                    "data": {"t": 9, "byr": "C", "pi": "1", "trp": 1},
+                },
+            ]
+        }
+    )
+    parsed = [a.transfer() for a in feed.activities]
+    assert parsed[0] == {
+        "kind": "buy",
+        "manager_name": "A",
+        "player_id": "7",
+        "player_name": "X",
+        "team_id": "9",
+        "price": 100,
+    }
+    assert (
+        parsed[1]["kind"] == "sell"
+        and parsed[1]["manager_name"] == "B"
+        and parsed[1]["team_id"] is None
+    )
+    assert parsed[2] is None and parsed[3] is None  # not a transfer / unknown transfer kind
+
+
+def test_value_day_in_effect_uses_22_oclock_berlin():
+    from datetime import UTC, date, datetime
+
+    from kb.pipeline.evaluate import value_day_in_effect
+
+    assert value_day_in_effect(datetime(2026, 12, 17, 20, 59, tzinfo=UTC)) == date(
+        2026, 12, 16
+    )  # 21:59 local
+    assert value_day_in_effect(datetime(2026, 12, 17, 21, 0, tzinfo=UTC)) == date(
+        2026, 12, 17
+    )  # 22:00 local

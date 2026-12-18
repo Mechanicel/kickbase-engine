@@ -164,6 +164,10 @@ class KickbaseClient:
             raise KickbaseAuthError("Login response without user id")
         return self.user_id
 
+    def activities(self, start: int = 0) -> Any:
+        """League activity feed, 25 entries per page, newest first; `start` is the offset."""
+        return self.get(f"/v4/leagues/{self.league_id}/activitiesFeed", start=start)
+
     def ranking(self) -> Any:
         return self.get(f"/v4/leagues/{self.league_id}/ranking")
 

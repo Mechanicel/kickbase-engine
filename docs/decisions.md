@@ -8,6 +8,7 @@
 | Leagues | 1 league, season mode (women's Bundesliga) |
 | Users | two people, each logs in with their own Kickbase account (checked against Kickbase, then our own session cookie); allowlist of Kickbase user ids; stored credentials only with consent, encrypted |
 | Market value baseline | last day's change carried forward, damped 0.85/day (v2; better than the 3-day mean in a 365-day backtest); high direction hit rate is structural, see docs/baselines.md |
+| Bids | start from the asking price plus a small buffer (~3 %); based on 20 observed winning prices, see docs/transfers.md |
 | Buying/selling | the engine should trade itself (phase 4; for every user who opted in, individually switchable; dry run as default, limits, kill switch) |
 | Output | dashboard only, no Telegram/ntfy |
 | History | no notable data yet; the API provides 92/365 days of market value history |

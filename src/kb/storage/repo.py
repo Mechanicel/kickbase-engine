@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime, timedelta
 
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from kb.collectors.models import (
+    ActivityFeed,
     Budget,
     Market,
     MarketValueHistory,
@@ -166,3 +169,31 @@ def save_player_details(s: Session, d: PlayerDetails, day) -> None:
         "extra": {"mc": d.mc, "cv": d.cv},
     }
     _upsert(s, m.PlayerDaily.__table__, [row], ["player_id", "day"])
+
+
+def event_hash(occurred_at: datetime, type_: int, data: dict) -> str:
+    raw = json.dumps([occurred_at.isoformat(), type_, data], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha1(raw.encode()).hexdigest()
+
+
+def save_activities(s: Session, feed: ActivityFeed) -> int:
+    """Store feed entries (idempotent). Returns how many were new."""
+    new = 0
+    for a in feed.activities:
+        h = event_hash(a.occurred_at, a.type, a.data)
+        stmt = (
+            insert(m.LeagueEvent)
+            .values(event_hash=h, occurred_at=a.occurred_at, type=a.type, data=a.data)
+            .on_conflict_do_nothing(index_elements=["event_hash"])
+            .returning(m.LeagueEvent.id)
+        )
+        if s.execute(stmt).first() is None:
+            continue
+        new += 1
+        if (t := a.transfer()) is not None:
+            s.execute(
+                insert(m.LeagueTransfer)
+                .values(event_hash=h, occurred_at=a.occurred_at, **t)
+                .on_conflict_do_nothing(index_elements=["event_hash"])
+            )
+    return new

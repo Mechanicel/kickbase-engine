@@ -53,6 +53,25 @@ def run_backfill(days: int = 365) -> None:
         typer.echo(backfill_history(client, factory, days=days))
 
 
+@run.command("backfill-events")
+def run_backfill_events(max_pages: int = 200) -> None:
+    """One-off: read the whole league activity feed (25 entries per page) back in time."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    from kb.pipeline.collect import collect_activities
+
+    s = load_settings()
+    s.require_collector_credentials()
+    factory = make_session_factory()
+    with KickbaseClient(
+        s.kickbase_email,
+        s.kickbase_password.get_secret_value(),
+        s.kickbase_league_id,
+        min_interval=1.5,
+        on_response=raw_hook(factory),
+    ) as client:
+        typer.echo(collect_activities(client, factory, max_pages=max_pages, stop_when_known=False))
+
+
 @run.command("forecast")
 def run_forecast() -> None:
     """Build features, write forecasts and recommendations from the data already stored."""
@@ -87,6 +106,7 @@ def run_evaluate() -> None:
             typer.echo(f"market value, {h} day(s): {r}")
         typer.echo(f"points next game: {ev.backtest_points(games, now=datetime.now(UTC))}")
         typer.echo(f"live: {live_quality(s)}")
+        typer.echo(f"bid premiums: {ev.bid_premiums(s)}")
 
 
 @app.command()
