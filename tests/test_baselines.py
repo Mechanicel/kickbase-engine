@@ -64,3 +64,47 @@ def test_rank_sells_orders_by_expected_money_loss():
         c("c", 5_000_000, 0.01, -0.05),
     ]
     assert [x.player_id for x in rank_sells(squad)] == ["a", "b"]  # c still rising tomorrow
+
+
+def test_player_details_model_parses_api_fields():
+    from kb.collectors.models import PlayerDetails
+
+    d = PlayerDetails.model_validate(
+        {
+            "i": 7,
+            "tid": "89",
+            "tn": "Frankfurt",
+            "st": 0,
+            "stl": [2],
+            "prob": 5,
+            "mc": 1,
+            "cv": 6300000,
+            "x": 1,
+        }
+    )
+    assert (d.player_id, d.team_name, d.status_list, d.start_prob, d.cv) == (
+        "7",
+        "Frankfurt",
+        [2],
+        5,
+        6300000,
+    )
+
+
+def test_series_split_on_zero_values_and_gaps():
+    from datetime import date, timedelta
+
+    from kb.pipeline import evaluate as ev
+
+    d0 = date(2026, 1, 1)
+
+    class FakeSession:
+        def execute(self, *_):
+            class R:
+                def all(self_inner):
+                    vals = [0, 0, 100, 110, 120, 0, 50, 60]  # zeros = not in the game yet
+                    return [("p", d0 + timedelta(days=i), v) for i, v in enumerate(vals)]
+
+            return R()
+
+    assert ev.market_value_series(FakeSession()) == {"p": [100.0, 110.0, 120.0]}

@@ -54,7 +54,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [ ] Owner adds `APP_SESSION_SECRET`, `APP_ENCRYPTION_KEY`, `APP_ALLOWED_MANAGER_IDS`, `APP_COOKIE_SECURE=true` to the vault `.env`, then re-runs Ansible
 - [ ] Find the second user's Kickbase manager id (verify at her first login that it is one of the tracked managers)
 - [ ] First real login of both users (done by them, not by Claude)
-- [ ] Team names instead of team ids in the UI (needs the team name from the player details endpoint)
+- [x] Team names instead of team ids in the UI (from the player details endpoint)
 
 ## Phase 2: Baselines
 - [x] Market value: momentum; the backtest preferred the last day (damped) over the 3-day mean, see `docs/baselines.md`
@@ -62,6 +62,9 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] `build_features`, `predict`, `recommend` (run after `collect_daily`; `recommend` also after every market collection; `kb run forecast`)
 - [x] First buy/sell list per user (API + "Recommendations" tab; forecast column in squad and market)
 - [x] Evaluation: `kb run evaluate` (backtest) and live check of stored forecasts (`/api/model-quality`)
+- [x] Longer history: 365 days of market values loaded (`kb run backfill`), baseline re-checked on a full year (v2)
+- [x] Daily player details collected: status list, start probability, team names (`player_daily`, `team`)
+- [ ] Run the backfill once on the VM after deploying
 - [ ] Re-check the baselines after a few weeks of live forecasts (the live quality numbers fill up day by day)
 
 ## Phase 3: Models

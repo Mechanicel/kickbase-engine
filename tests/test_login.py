@@ -234,3 +234,24 @@ def test_recommendations_and_forecast_columns(env):
     assert c.get("/api/squad").json()["players"][0]["pred_3d"] == 0.05
     assert c.get("/api/market").json()["listings"][0]["pred_3d"] == 0.05
     assert c.get("/api/model-quality").json()["model"] == MODEL_MV
+
+
+def test_save_player_details_updates_team_status_and_daily_row(env):
+    from kb.collectors.models import PlayerDetails
+    from kb.storage import repo
+
+    _, factory = env
+    d = PlayerDetails.model_validate(
+        {"i": "1", "tid": "9", "tn": "Team Nine", "st": 2, "stl": [2], "prob": 3}
+    )
+    with factory.begin() as s:
+        repo.save_player_details(s, d, date.today())
+        repo.save_player_details(s, d, date.today())  # idempotent
+    with factory() as s:
+        assert s.get(models.Team, "9").name == "Team Nine"
+        assert s.get(models.Player, "1").status == 2
+        row = s.get(models.PlayerDaily, ("1", date.today()))
+        assert row.start_prob == 3 and row.status_list == [2]
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    assert c.get("/api/squad").json()["players"][0]["team_name"] == "Team Nine"

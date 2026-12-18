@@ -34,6 +34,25 @@ def run_collect() -> None:
         typer.echo(collect_daily(client, factory))
 
 
+@run.command("backfill")
+def run_backfill(days: int = 365) -> None:
+    """One-off: load a longer market value history (92 or 365 days) for all known players."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    from kb.pipeline.collect import backfill_history
+
+    s = load_settings()
+    s.require_collector_credentials()
+    factory = make_session_factory()
+    with KickbaseClient(
+        s.kickbase_email,
+        s.kickbase_password.get_secret_value(),
+        s.kickbase_league_id,
+        min_interval=1.5,
+        on_response=raw_hook(factory),
+    ) as client:
+        typer.echo(backfill_history(client, factory, days=days))
+
+
 @run.command("forecast")
 def run_forecast() -> None:
     """Build features, write forecasts and recommendations from the data already stored."""

@@ -35,11 +35,16 @@ def _fc(forecasts: dict[str, dict[int, float]], pid: str) -> dict:
     return {"pred_1d": f.get(1), "pred_3d": f.get(3)}
 
 
-def _player_dict(p: m.Player) -> dict:
+def _teams(s: Session) -> dict[str, str]:
+    return {t.id: t.name for t in s.scalars(select(m.Team))}
+
+
+def _player_dict(p: m.Player, teams: dict[str, str]) -> dict:
     return {
         "player_id": p.id,
         "name": f"{p.first_name} {p.last_name}".strip(),
         "team_id": p.team_id,
+        "team_name": teams.get(p.team_id),
         "position": p.position,
         "status": p.status,
     }
@@ -61,6 +66,7 @@ def squad(
             raise HTTPException(404, "no squad data for this manager")
         change = _latest_change(s)
         forecasts = latest_mv_forecasts(s)
+        teams = _teams(s)
         rows = s.execute(
             select(m.SquadSnapshot, m.Player)
             .join(m.Player, m.Player.id == m.SquadSnapshot.player_id)
@@ -72,7 +78,7 @@ def squad(
             "snapshot_date": day.isoformat(),
             "players": [
                 {
-                    **_player_dict(p),
+                    **_player_dict(p, teams),
                     "market_value": sq.market_value,
                     "mv_change_day": change.get(p.id),
                     **_fc(forecasts, p.id),
@@ -94,6 +100,7 @@ def market(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
             return {"fetched_at": None, "listings": []}
         change = _latest_change(s)
         forecasts = latest_mv_forecasts(s)
+        teams = _teams(s)
         rows = s.execute(
             select(m.MarketListing, m.Player)
             .join(m.Player, m.Player.id == m.MarketListing.player_id)
@@ -104,7 +111,7 @@ def market(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
             "fetched_at": at.isoformat(),
             "listings": [
                 {
-                    **_player_dict(p),
+                    **_player_dict(p, teams),
                     "price": ls.price,
                     "market_value": ls.market_value,
                     "mv_change_day": change.get(p.id),
@@ -153,6 +160,7 @@ def history(
         p = s.get(m.Player, player_id)
         if p is None:
             raise HTTPException(404, "unknown player")
+        teams = _teams(s)
         rows = s.execute(
             select(m.MarketValueDaily.day, m.MarketValueDaily.market_value)
             .where(m.MarketValueDaily.player_id == player_id)
@@ -160,7 +168,7 @@ def history(
             .limit(max(1, min(days, 365)))
         ).all()
         return {
-            **_player_dict(p),
+            **_player_dict(p, teams),
             "series": [{"day": d.isoformat(), "market_value": v} for d, v in reversed(rows)],
         }
 
@@ -184,11 +192,12 @@ def recommendations(
             .where(m.Recommendation.manager_id == user["manager_id"], m.Recommendation.day == day)
             .order_by(m.Recommendation.id)
         ).all()
+        teams = _teams(s)
         out: dict = {"day": day.isoformat(), "buy": [], "sell": []}
         for rec, p in rows:
             if rec.action in out:
                 out[rec.action].append(
-                    {**_player_dict(p), "rationale": rec.rationale, **rec.payload}
+                    {**_player_dict(p, teams), "rationale": rec.rationale, **rec.payload}
                 )
         return out
 

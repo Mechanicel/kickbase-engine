@@ -53,6 +53,26 @@ class Player(Base):
     )
 
 
+class Team(Base):
+    __tablename__ = "team"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+
+
+class PlayerDaily(Base):
+    """Daily snapshot of player details (status and start probability change over time)."""
+
+    __tablename__ = "player_daily"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    status: Mapped[int] = mapped_column(Integer)
+    status_list: Mapped[list] = mapped_column(JSONB, default=list)
+    start_prob: Mapped[int | None] = mapped_column(Integer)
+    extra: Mapped[dict] = mapped_column(JSONB, default=dict)  # fields with unclear meaning (mc, cv)
+
+
 class MarketValueDaily(Base):
     __tablename__ = "market_value_daily"
 

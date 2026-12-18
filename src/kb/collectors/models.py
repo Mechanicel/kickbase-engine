@@ -142,3 +142,18 @@ class Squad(_Model):
     manager_id: Id = Field(alias="u")
     manager_name: str = Field(alias="unm")
     players: list[SquadPlayer] = Field(alias="it")
+
+
+class PlayerDetails(_Model):
+    """Player details: team name, status list and start probability (fields we did not use before)."""
+
+    player_id: Id = Field(alias="i")
+    team_id: Id = Field(alias="tid")
+    team_name: str = Field("", alias="tn")
+    status: int = Field(alias="st")
+    status_list: list[int] = Field(default_factory=list, alias="stl")
+    start_prob: int | None = Field(
+        None, alias="prob"
+    )  # guess: starting-eleven probability, 1 (likely) .. 5
+    mc: int | None = Field(None)  # meaning unknown, kept in `extra`
+    cv: int | None = Field(None)  # meaning unknown (close to the market value), kept in `extra`

@@ -9,9 +9,9 @@ import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-MODEL_MV = "baseline-momentum-v1"  # last day's change carried forward, damped by 0.95/day
-MV_WINDOW = 1  # backtest: beats the 3-day mean (MAE 0.45% vs 0.66% next day)
-MV_DECAY = 0.95
+MODEL_MV = "baseline-momentum-v2"  # last day's change carried forward, damped by 0.85/day
+MV_WINDOW = 1  # beats the 3-day mean in season and off-season (365-day backtest)
+MV_DECAY = 0.85  # v1 used 0.95; with a full year of data 0.85 is slightly better at 3 days
 MODEL_POINTS = "baseline-points-v1"
 
 

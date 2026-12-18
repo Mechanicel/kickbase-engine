@@ -9,6 +9,7 @@ export interface PlayerRow {
   player_id: string;
   name: string;
   team_id: string;
+  team_name: string | null;
   position: number;
   status: number;
   market_value: number;

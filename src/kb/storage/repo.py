@@ -7,7 +7,13 @@ from datetime import datetime, timedelta
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from kb.collectors.models import Budget, Market, MarketValueHistory, PlayerPerformance
+from kb.collectors.models import (
+    Budget,
+    Market,
+    MarketValueHistory,
+    PlayerDetails,
+    PlayerPerformance,
+)
 from kb.storage import models as m
 
 
@@ -144,3 +150,19 @@ def save_squad(s: Session, squad, day) -> None:
         for p in squad.players
     ]
     _upsert(s, m.SquadSnapshot.__table__, rows, ["snapshot_date", "manager_id", "player_id"])
+
+
+def save_player_details(s: Session, d: PlayerDetails, day) -> None:
+    """Daily snapshot plus the current status on the player and the team name."""
+    if d.team_name:
+        _upsert(s, m.Team.__table__, [{"id": d.team_id, "name": d.team_name}], ["id"])
+    s.execute(m.Player.__table__.update().where(m.Player.id == d.player_id).values(status=d.status))
+    row = {
+        "player_id": d.player_id,
+        "day": day,
+        "status": d.status,
+        "status_list": d.status_list,
+        "start_prob": d.start_prob,
+        "extra": {"mc": d.mc, "cv": d.cv},
+    }
+    _upsert(s, m.PlayerDaily.__table__, [row], ["player_id", "day"])

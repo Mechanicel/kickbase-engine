@@ -13,6 +13,7 @@ from kb.collectors.models import (
     Budget,
     Market,
     MarketValueHistory,
+    PlayerDetails,
     PlayerPerformance,
     Ranking,
     Squad,
@@ -47,9 +48,11 @@ def collect_daily(
     for pid in sorted(player_ids):
         hist = MarketValueHistory.parse(client.market_value_history(pid, history_days))
         perf = PlayerPerformance.model_validate(client.performance(pid))
+        details = PlayerDetails.model_validate(client.player(pid))
         with factory.begin() as s:
             repo.save_market_value_history(s, pid, hist)
             repo.save_performance(s, pid, perf)
+            repo.save_player_details(s, details, today)
         log.info("Player %s stored", pid)
     return {
         "managers": len(ranking.managers),
@@ -57,6 +60,20 @@ def collect_daily(
         "market_players": len(market.items),
         "budget": budget.budget,
     }
+
+
+def backfill_history(
+    client: KickbaseClient, factory: sessionmaker[Session], *, days: int = 365
+) -> dict:
+    """One-off: load a longer market value history (the API offers 92 or 365 days) for all known players."""
+    with factory.begin() as s:
+        player_ids = sorted(s.scalars(select(models.Player.id)))
+    for pid in player_ids:
+        hist = MarketValueHistory.parse(client.market_value_history(pid, days))
+        with factory.begin() as s:
+            repo.save_market_value_history(s, pid, hist)
+        log.info("History of player %s stored (%d days)", pid, len(hist.points))
+    return {"players": len(player_ids), "days": days}
 
 
 def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> dict:

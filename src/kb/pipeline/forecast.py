@@ -61,7 +61,8 @@ def load_states(s: Session, now: datetime) -> dict[str, PlayerState]:
     ).all()
     per: dict[str, list[tuple[date, float]]] = defaultdict(list)
     for pid, day, v in rows:
-        per[pid].append((day, float(v)))
+        if v > 0:  # 0 = player not yet in the game
+            per[pid].append((day, float(v)))
     games: dict[str, list[tuple[datetime, int | None]]] = defaultdict(list)
     for pid, kickoff, pts in s.execute(
         select(m.MatchPerformance.player_id, m.Fixture.kickoff, m.MatchPerformance.points)

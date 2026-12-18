@@ -14,7 +14,8 @@ from kb.storage import models as m
 
 
 def market_value_series(s: Session) -> dict[str, list[float]]:
-    """Per player: market values of consecutive days (gaps split the series, only the longest kept)."""
+    """Per player: market values of consecutive days. Gaps and days with value 0 (player not yet in the
+    game) split the series; only the longest run is kept."""
     rows = s.execute(
         select(
             m.MarketValueDaily.player_id, m.MarketValueDaily.day, m.MarketValueDaily.market_value
@@ -29,8 +30,11 @@ def market_value_series(s: Session) -> dict[str, list[float]]:
         cur: list[float] = []
         prev = None
         for day, v in pts:
-            if prev is not None and (day - prev).days != 1:
+            if v <= 0 or (prev is not None and (day - prev).days != 1):
                 best, cur = (cur if len(cur) > len(best) else best), []
+                if v <= 0:
+                    prev = None
+                    continue
             cur.append(float(v))
             prev = day
         out[pid] = cur if len(cur) > len(best) else best

@@ -1,25 +1,33 @@
 # Phase 2 baselines: what the data showed
 
-Backtests run on the stored history (78 players, 92 days of market values, about 3,400 games). Nothing
+Backtests run on the stored history (78 players, 365 days of market values, about 3,400 games). Nothing
 is fitted; the rules are scored as they are. Reproduce with `kb run evaluate`.
 
 ## Market value
 
-- Market values move in long trends: the median same-direction streak is 13 days, only 4.3 % of days
-  flip the sign. The lag-1 autocorrelation of daily changes is 0.95.
-- The size of the daily change grows during a streak (about 0.4 % on day 1, about 2.4 % on day 6) and fades afterwards.
-- Consequence: "the trend continues" is right about 96 % of the time **by construction**. A high direction
-  hit rate therefore proves little. The useful skill is catching trend changes, which is phase 3.
+Backtest on one full year (78 players, 365 days of market values, Dec 2025 to Dec 2026). Days with a
+value of 0 (a player who has not joined the game yet, mostly summer arrivals) are skipped.
 
-| Rule | Next day: error | 3 days: error |
+- Market values move in long trends: the median same-direction streak is 8 days (13 in autumn).
+  Only 4 to 5 % of days flip the sign in autumn, 8 to 10 % in spring, 5 to 6 % in summer.
+- The size of daily changes is very different by phase: in June to August (transfer window,
+  squad changes) values are about three times as unsettled as during the season.
+- Consequence: "the trend continues" is right about 93 % of the time **largely by construction**. A high
+  direction hit rate proves little. The useful skill is catching trend changes, which is phase 3.
+- Numbers taken from the first 92 days alone (autumn) were too optimistic.
+
+Mean absolute error of the predicted relative change, in the season (Sep to May) / off-season (Jun to Aug):
+
+| Rule | next day | 3 days |
 |---|---|---|
-| no change | 1.78 % | 5.30 % |
-| mean of last 3 days (playbook) | 0.66 % | 2.49 % |
-| **last day, damped by 0.95 per day (used)** | **0.45 %** | **1.91 %** |
+| no change | 1.67 % / 2.83 % | 4.99 % / 8.44 % |
+| mean of last 3 days (playbook) | 0.81 % / 2.16 % | 2.95 % / 7.35 % |
+| last day, constant | 0.56 % / 1.81 % | 2.42 % / 6.44 % |
+| **last day, damped 0.85 per day (used, v2)** | **0.56 % / 1.81 %** | **2.33 % / 6.08 %** |
 
-Mean absolute error of the predicted relative change. Direction right: 95.7 % (1 day), 93.3 % (3 days).
-The variants were compared on the same 92 days, so a small selection effect is possible.
-Limits: one season slice (autumn); a trend reversal is not predicted by this rule.
+Direction right (season): 93 % for 1 day, 89 % for 3 days. The ranking of the rules is the same in both
+phases. Damping factors 0.85, 0.90 and 0.95 differ only slightly; 0.85 was best on the 3-day horizon.
+Limits: a single year; a trend reversal is not predicted by this rule.
 
 ## Points
 

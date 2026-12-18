@@ -148,6 +148,7 @@ function Squad({ onSelect }: { onSelect: (p: { id: string; name: string }) => vo
         <thead>
           <tr>
             <th>Player</th>
+            <th>Team</th>
             <th>Pos</th>
             <th className="num">Value</th>
             <th className="num">Day</th>
@@ -164,6 +165,7 @@ function Squad({ onSelect }: { onSelect: (p: { id: string; name: string }) => vo
                 {p.name}
                 {p.status !== 0 && <span className="badge">status {p.status}</span>}
               </td>
+              <td>{p.team_name ?? p.team_id}</td>
               <td>{POSITION[p.position] ?? p.position}</td>
               <td className="num">{money(p.market_value)}</td>
               <td className={`num ${trendClass(p.mv_change_day)}`}>{change(p.mv_change_day)}</td>
@@ -192,6 +194,7 @@ function Market({ onSelect }: { onSelect: (p: { id: string; name: string }) => v
         <thead>
           <tr>
             <th>Player</th>
+            <th>Team</th>
             <th>Pos</th>
             <th className="num">Price</th>
             <th className="num">Value</th>
@@ -208,6 +211,7 @@ function Market({ onSelect }: { onSelect: (p: { id: string; name: string }) => v
                 {p.name}
                 {p.status !== 0 && <span className="badge">status {p.status}</span>}
               </td>
+              <td>{p.team_name ?? p.team_id}</td>
               <td>{POSITION[p.position] ?? p.position}</td>
               <td className="num">{money(p.price)}</td>
               <td className="num">{money(p.market_value)}</td>
