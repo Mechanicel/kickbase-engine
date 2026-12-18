@@ -41,6 +41,10 @@ export interface Recommendation {
   pred_1d: number;
   pred_3d: number;
   expected_gain: number;
+  bid?: number;
+  bid_buffer?: number;
+  expected_net_gain?: number;
+  expires_at?: string;
 }
 export interface Recommendations {
   day: string | null;

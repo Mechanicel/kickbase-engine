@@ -90,6 +90,13 @@ function TipList({
               <strong>{r.name}</strong>
               <span className={trendClass(r.pred_3d)}>{pct(r.pred_3d)} in 3 days</span>
               <span className="muted">{money(r.price)}</span>
+              {r.bid != null && (
+                <p className="bid">
+                  Bid <strong>{money(r.bid)}</strong> ({pct(r.bid_buffer)} on the asking price) · expected net gain{" "}
+                  {money(r.expected_net_gain)}
+                  {r.expires_at ? ` · offer ends in ${timeLeft(r.expires_at)}` : ""}
+                </p>
+              )}
               <p className="muted small">{r.rationale}</p>
             </li>
           ))}

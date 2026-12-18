@@ -26,6 +26,7 @@ from kb.pipeline.baselines import (
     points_stats,
     trend_streak,
 )
+from kb.pipeline.evaluate import bid_premiums
 from kb.storage import models as m
 
 log = logging.getLogger(__name__)
@@ -35,6 +36,10 @@ TARGET_POINTS = "points_next_game"
 BUY_MIN_PCT = 0.02  # recommend buying if the 3-day forecast is at least +2 %
 SELL_MAX_PCT = -0.02  # recommend selling if the 3-day forecast is at most -2 %
 MAX_BUYS = 5
+DEFAULT_BID_BUFFER = 0.03  # used until enough purchases were observed
+MIN_PREMIUM_SAMPLES = 20
+BID_BUFFER_MIN, BID_BUFFER_MAX = 0.01, 0.08
+BID_ROUND = 1_000  # bids are rounded up to full thousands
 SERIES_DAYS = 30
 
 
@@ -220,7 +225,50 @@ def rank_buys(listings: list[Candidate], *, budget: int | None, owned: set[str])
         and c.pred1 > 0
         and (budget is None or c.price <= budget)
     ]
-    return sorted(ok, key=lambda c: c.price * c.pred3, reverse=True)[:MAX_BUYS]
+    return sorted(ok, key=lambda c: c.price * c.pred3, reverse=True)
+
+
+def bid_buffer(stats: dict) -> float:
+    """Share added to the asking price. The 80th percentile of the premiums that managers actually
+    paid (from the league feed), clamped; a fixed default while there are too few observations."""
+    deciles = stats.get("deciles") or []
+    if stats.get("usable", 0) < MIN_PREMIUM_SAMPLES or len(deciles) < 8:
+        return DEFAULT_BID_BUFFER
+    return min(max(deciles[7], BID_BUFFER_MIN), BID_BUFFER_MAX)
+
+
+@dataclass(frozen=True)
+class BidPlan:
+    candidate: Candidate
+    bid: int
+    buffer: float  # share above the asking price actually used
+    expected_net_gain: float  # expected value after 3 days minus the bid
+
+
+def plan_bids(ranked: list[Candidate], *, budget: int | None, buffer: float) -> list[BidPlan]:
+    """Turn a ranked buy list into bids: asking price plus a buffer.
+
+    The buffer never exceeds half of the expected 3-day gain (the gain must not be paid away), a
+    bid never exceeds the budget that is left after the bids before it, and a player is skipped when
+    nothing is left of the expected gain after paying the bid."""
+    left = budget
+    plans: list[BidPlan] = []
+    for c in ranked:
+        buf = min(buffer, 0.5 * c.pred3)
+        bid = math.ceil(c.price * (1 + buf) / BID_ROUND) * BID_ROUND
+        if left is not None:
+            bid = min(bid, left)
+            if bid < c.price:
+                continue  # not affordable any more after the earlier bids
+        net = c.price * (1 + c.pred3) - bid
+        if net <= 0:
+            continue
+        plans.append(BidPlan(c, bid, bid / c.price - 1, net))
+        if left is not None:
+            left -= bid
+        if len(plans) == MAX_BUYS:
+            break
+    return plans
 
 
 def rank_sells(squad: list[Candidate]) -> list[Candidate]:
@@ -259,6 +307,7 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
             if c:
                 listings.append(c)
 
+    buffer = bid_buffer(bid_premiums(s))
     counts: dict[str, int] = {}
     for user in s.scalars(select(m.AppUser)):
         mid = user.manager_id
@@ -281,7 +330,11 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
             .order_by(m.MyBudget.fetched_at.desc())
             .limit(1)
         )
-        buys = rank_buys(listings, budget=budget, owned={pid for pid, _ in squad_rows})
+        plans = plan_bids(
+            rank_buys(listings, budget=budget, owned={pid for pid, _ in squad_rows}),
+            budget=budget,
+            buffer=buffer,
+        )
         sells = rank_sells(squad)
         s.execute(
             delete(m.Recommendation).where(
@@ -290,31 +343,46 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
                 m.Recommendation.action.in_(["buy", "sell"]),
             )
         )
-        for action, items in (("buy", buys), ("sell", sells)):
-            for c in items:
-                gain = c.price * c.pred3
-                verb = "rise" if action == "buy" else "fall"
-                s.add(
-                    m.Recommendation(
-                        day=today,
-                        action=action,
-                        player_id=c.player_id,
-                        manager_id=mid,
-                        rationale=(
-                            f"Trend forecast: {c.pred3:+.1%} over 3 days ({c.pred1:+.1%} tomorrow), expected to {verb} "
-                            f"by about {_fmt_money(abs(gain))} from {_fmt_money(c.price)}."
+        items_all = [("buy", p.candidate, p) for p in plans] + [("sell", c, None) for c in sells]
+        for action, c, plan in items_all:
+            gain = c.price * c.pred3
+            verb = "rise" if action == "buy" else "fall"
+            bid_text = (
+                f" Suggested bid {_fmt_money(plan.bid)} (asking price {plan.buffer:+.1%}), expected net gain "
+                f"about {_fmt_money(plan.expected_net_gain)}."
+                if plan
+                else ""
+            )
+            s.add(
+                m.Recommendation(
+                    day=today,
+                    action=action,
+                    player_id=c.player_id,
+                    manager_id=mid,
+                    rationale=(
+                        f"Trend forecast: {c.pred3:+.1%} over 3 days ({c.pred1:+.1%} tomorrow), expected to {verb} "
+                        f"by about {_fmt_money(abs(gain))} from {_fmt_money(c.price)}.{bid_text}"
+                    ),
+                    payload={
+                        "model": MODEL_MV,
+                        "price": c.price,
+                        "pred_1d": c.pred1,
+                        "pred_3d": c.pred3,
+                        "expected_gain": gain,
+                        **(
+                            {
+                                "bid": plan.bid,
+                                "bid_buffer": plan.buffer,
+                                "expected_net_gain": plan.expected_net_gain,
+                            }
+                            if plan
+                            else {}
                         ),
-                        payload={
-                            "model": MODEL_MV,
-                            "price": c.price,
-                            "pred_1d": c.pred1,
-                            "pred_3d": c.pred3,
-                            "expected_gain": gain,
-                            **c.extra,
-                        },
-                    )
+                        **c.extra,
+                    },
                 )
-        counts[mid] = len(buys) + len(sells)
+            )
+        counts[mid] = len(plans) + len(sells)
     return counts
 
 

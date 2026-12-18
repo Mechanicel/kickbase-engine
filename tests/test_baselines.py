@@ -163,3 +163,46 @@ def test_value_day_in_effect_uses_22_oclock_berlin():
     assert value_day_in_effect(datetime(2026, 12, 17, 21, 0, tzinfo=UTC)) == date(
         2026, 12, 17
     )  # 22:00 local
+
+
+def test_bid_buffer_uses_observed_premiums_only_with_enough_samples():
+    from kb.pipeline.forecast import DEFAULT_BID_BUFFER, bid_buffer
+
+    deciles = [0, 0, 0, 0, 0, 0, 0.011, 0.026, 0.08]
+    assert (
+        bid_buffer({"usable": 5, "deciles": deciles}) == DEFAULT_BID_BUFFER
+    )  # too few observations
+    assert bid_buffer({"usable": 25, "deciles": deciles}) == pytest.approx(0.026)  # 80th percentile
+    assert bid_buffer({"usable": 25, "deciles": [0.2] * 9}) == pytest.approx(0.08)  # clamped
+    assert bid_buffer({"usable": 25, "deciles": [0.0] * 9}) == pytest.approx(
+        0.01
+    )  # never below 1 %
+    assert bid_buffer({}) == DEFAULT_BID_BUFFER
+
+
+def test_plan_bids_buffer_is_capped_by_half_the_gain_and_budget_is_shared():
+    from kb.pipeline.forecast import plan_bids
+
+    big = c("big", 10_000_000, 0.05, 0.10)  # buffer 3 % -> 10.3 M
+    small_gain = c("small_gain", 10_000_000, 0.01, 0.02)  # buffer capped at 1 % -> 10.1 M
+    plans = plan_bids([big, small_gain], budget=100_000_000, buffer=0.03)
+    assert [p.bid for p in plans] == [10_300_000, 10_100_000]
+    assert plans[0].buffer == pytest.approx(0.03) and plans[1].buffer == pytest.approx(0.01)
+    assert plans[0].expected_net_gain == pytest.approx(10_000_000 * 1.10 - 10_300_000)
+
+    # shared budget: the second bid no longer fits after the first one
+    tight = plan_bids([big, small_gain], budget=15_000_000, buffer=0.03)
+    assert [p.candidate.player_id for p in tight] == ["big"]
+    # a bid is capped at the budget that is left but never below the asking price
+    edge = plan_bids([big], budget=10_100_000, buffer=0.03)
+    assert edge[0].bid == 10_100_000
+    assert plan_bids([big], budget=9_999_999, buffer=0.03) == []
+
+
+def test_plan_bids_rounds_up_and_drops_when_no_gain_is_left():
+    from kb.pipeline.forecast import plan_bids
+
+    p = plan_bids([c("a", 4_180_826, 0.03, 0.06)], budget=None, buffer=0.03)[0]
+    assert p.bid % 1000 == 0 and p.bid >= 4_180_826 * 1.03
+    # forecast 2 %, buffer capped at 1 %: still positive, but a rise of only 0.4 % net is kept
+    assert plan_bids([c("b", 1_000_000, 0.01, 0.02)], budget=None, buffer=0.03)

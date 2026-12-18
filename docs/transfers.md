@@ -28,9 +28,18 @@ Premium = price paid / market value in effect at that moment - 1 (20 purchases h
 - The market value of a player is taken from our daily history; purchases of players we never tracked
   (7 of 27) cannot be used.
 
-## Consequence for bid suggestions (phase 4)
+## Bid suggestions (implemented)
 
-Start from the asking price and add a small buffer. A buffer of about 3 % would have covered roughly 80 to
-85 % of the winning prices seen so far. Higher buffers only for players that are likely to be
-contested (large expected gain), and never above the expected gain or the budget. To be improved as
-more transfers are collected.
+Each buy recommendation carries a suggested bid:
+
+- **Bid = asking price + buffer**, rounded up to full thousands.
+- **Buffer** = the 80th percentile of the premiums managers actually paid (from `league_transfer`),
+  limited to 1 to 8 %. Until 20 purchases with a value history are known, a fixed 3 % is used. At the
+  time of writing the observed value is 2.6 %.
+- The buffer never exceeds **half of the expected 3-day gain**, so the gain is not paid away.
+- A bid never exceeds the **budget that is left** after the bids ranked before it. A player is
+  skipped if nothing is left of the expected gain after paying the bid.
+- The expected net gain shown is the value forecast after 3 days minus the bid.
+
+Not modelled: the probability that the bid wins (lost bids are not visible), money coming in from
+sales, and bids on players that other managers will probably want more.

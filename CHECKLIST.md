@@ -77,7 +77,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 ## Phase 4: Decisions
 - [x] League transfer history collected (`league_event`, `league_transfer`, `kb run backfill-events`), premiums analysed, see `docs/transfers.md`
 - [ ] Run `kb run backfill-events` once on the VM after deploying
-- [ ] Transfer valuation: expected gain, bid suggestion (asking price + buffer), ranking
+- [x] Transfer valuation: expected gain, bid suggestion (asking price + buffer, capped by gain and shared budget), ranking
 - [ ] Sell logic, budget must never be negative on matchday
 - [ ] Auto-trading `trading/`: dry-run as default, limits (budget, max per day/bid), kill switch, action log; go live only after weeks of successful dry runs
 - [ ] Lineup optimizer (integer programming, formation/positions) in the kernel
