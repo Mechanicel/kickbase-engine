@@ -5,6 +5,7 @@ import {
   type LeagueManager,
   type Listing,
   type Me,
+  type LineupSuggestion,
   type Recommendation,
   type SquadPlayer,
 } from "./api";
@@ -106,6 +107,41 @@ function TipList({
   );
 }
 
+function Lineup({ lineup }: { lineup: LineupSuggestion | null }) {
+  if (!lineup) return null;
+  return (
+    <section>
+      <h2>Lineup</h2>
+      <p className="muted small">{lineup.rationale}</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Slot</th>
+            <th>Pos</th>
+            <th>Player</th>
+            <th className="num">Expected points</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lineup.players.map((p) => (
+            <tr key={p.player_id}>
+              <td>{p.slot}</td>
+              <td>{POSITION[p.position] ?? p.position}</td>
+              <td>{p.name}</td>
+              <td className="num">{p.expected_points}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">
+        Formation {lineup.formation}, about {lineup.expected_total} expected points.
+        {lineup.current_formation && ` Currently ${lineup.current_formation} with ${lineup.current_total}.`} Injured
+        players and players without a game count as 0. You still set the lineup in the Kickbase app.
+      </p>
+    </section>
+  );
+}
+
 function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => void }) {
   const tips = useLoad(() => api.recommendations(), []);
   const quality = useLoad(() => api.quality(), []);
@@ -131,6 +167,7 @@ function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => voi
         items={tips.data.sell}
         onSelect={onSelect}
       />
+      <Lineup lineup={tips.data.lineup} />
       <p className="muted small">
         Forecast quality, checked against what really happened:{" "}
         {q && q.n > 0

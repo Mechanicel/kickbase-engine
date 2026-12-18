@@ -185,17 +185,21 @@ def recommendations(
             )
         )
         if day is None:
-            return {"day": None, "buy": [], "sell": []}
+            return {"day": None, "buy": [], "sell": [], "lineup": None}
         rows = s.execute(
             select(m.Recommendation, m.Player)
-            .join(m.Player, m.Player.id == m.Recommendation.player_id)
+            .outerjoin(
+                m.Player, m.Player.id == m.Recommendation.player_id
+            )  # lineup rows have no player
             .where(m.Recommendation.manager_id == user["manager_id"], m.Recommendation.day == day)
             .order_by(m.Recommendation.id)
         ).all()
         teams = _teams(s)
-        out: dict = {"day": day.isoformat(), "buy": [], "sell": []}
+        out: dict = {"day": day.isoformat(), "buy": [], "sell": [], "lineup": None}
         for rec, p in rows:
-            if rec.action in out:
+            if rec.action == "lineup":
+                out["lineup"] = {**rec.payload, "rationale": rec.rationale}
+            elif rec.action in out:
                 out[rec.action].append(
                     {**_player_dict(p, teams), "rationale": rec.rationale, **rec.payload}
                 )

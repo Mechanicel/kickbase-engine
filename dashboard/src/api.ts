@@ -46,10 +46,28 @@ export interface Recommendation {
   expected_net_gain?: number;
   expires_at?: string;
 }
+export interface LineupSlot {
+  player_id: string;
+  name: string;
+  position: number;
+  expected_points: number;
+  slot: number;
+}
+export interface LineupSuggestion {
+  formation: string;
+  players: LineupSlot[];
+  expected_total: number;
+  current_formation: string | null;
+  current_total: number | null;
+  gain: number;
+  changed: boolean;
+  rationale: string;
+}
 export interface Recommendations {
   day: string | null;
   buy: Recommendation[];
   sell: Recommendation[];
+  lineup: LineupSuggestion | null;
 }
 export interface Quality {
   model: string;

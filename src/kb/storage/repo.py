@@ -149,6 +149,7 @@ def save_squad(s: Session, squad, day) -> None:
             "points": p.points,
             "avg_points": p.avg_points,
             "mv_gain_loss": p.mv_gain_loss,
+            "lineup_slot": p.lineup_slot,
         }
         for p in squad.players
     ]

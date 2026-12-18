@@ -194,6 +194,9 @@ class SquadSnapshot(Base):
     points: Mapped[int] = mapped_column(Integer, default=0)
     avg_points: Mapped[int] = mapped_column(Integer, default=0)
     mv_gain_loss: Mapped[int | None] = mapped_column(BigInteger)
+    lineup_slot: Mapped[int | None] = mapped_column(
+        Integer
+    )  # slot in the manager's lineup, NULL = not in it
 
 
 # --- derived -----------------------------------------------------------

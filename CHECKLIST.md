@@ -80,7 +80,8 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Transfer valuation: expected gain, bid suggestion (asking price + buffer, capped by gain and shared budget), ranking
 - [ ] Sell logic, budget must never be negative on matchday
 - [ ] Auto-trading `trading/`: dry-run as default, limits (budget, max per day/bid), kill switch, action log; go live only after weeks of successful dry runs
-- [ ] Lineup optimizer (integer programming, formation/positions) in the kernel
+- [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab
+- [ ] Use the lineup lock time and the start probability in the lineup suggestion
 - [ ] Monte Carlo simulation of matchdays
 - [ ] `lineup` job 90 min before kickoff
 - [ ] Review: which recommendations paid off

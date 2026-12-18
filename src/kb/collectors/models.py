@@ -135,6 +135,9 @@ class SquadPlayer(_Model):
     avg_points: int = Field(0, alias="ap")
     market_value: int = Field(alias="mv")
     mv_change_day: int = Field(0, alias="tfhmvt")
+    lineup_slot: int | None = Field(
+        None, alias="lo"
+    )  # 0 = goalkeeper, then DEF, MID, FWD; None = not in lineup
     mv_gain_loss: int | None = Field(None, alias="mvgl")  # Vermutung: Gewinn/Verlust seit Kauf
 
 

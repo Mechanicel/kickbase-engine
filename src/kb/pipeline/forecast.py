@@ -27,6 +27,7 @@ from kb.pipeline.baselines import (
     trend_streak,
 )
 from kb.pipeline.evaluate import bid_premiums
+from kb.pipeline.lineup import LineupPlayer, best_lineup, current_lineup
 from kb.storage import models as m
 
 log = logging.getLogger(__name__)
@@ -202,6 +203,54 @@ def latest_mv_forecasts(s: Session) -> dict[str, dict[int, float]]:
     return out
 
 
+def latest_points_forecasts(s: Session) -> dict[str, float]:
+    """Newest expected points for the next game per player (only players with a coming game)."""
+    last = (
+        select(m.Prediction.player_id, func.max(m.Prediction.made_on).label("d"))
+        .where(m.Prediction.model_version == MODEL_POINTS, m.Prediction.target == TARGET_POINTS)
+        .group_by(m.Prediction.player_id)
+        .subquery()
+    )
+    rows = s.execute(
+        select(m.Prediction.player_id, m.Prediction.value)
+        .join(
+            last, (m.Prediction.player_id == last.c.player_id) & (m.Prediction.made_on == last.c.d)
+        )
+        .where(m.Prediction.model_version == MODEL_POINTS, m.Prediction.target == TARGET_POINTS)
+    )
+    return {pid: v for pid, v in rows}
+
+
+def lineup_payload(squad: list[LineupPlayer]) -> dict | None:
+    """Suggested lineup versus the one the manager has set now. None for an empty squad."""
+    if not squad:
+        return None
+    best, cur = best_lineup(squad), current_lineup(squad)
+
+    def rows(lu):
+        return [
+            {
+                "player_id": p.player_id,
+                "name": p.name,
+                "position": p.position,
+                "expected_points": round(p.expected, 1),
+                "slot": i,
+            }
+            for i, p in enumerate(lu.players)
+        ]
+
+    return {
+        "formation": best.formation,
+        "players": rows(best),
+        "expected_total": round(best.total, 1),
+        "current_formation": cur.formation if cur else None,
+        "current_total": round(cur.total, 1) if cur else None,
+        "gain": round(best.total - (cur.total if cur else 0.0), 1),
+        "changed": cur is None
+        or {p.player_id for p in cur.players} != {p.player_id for p in best.players},
+    }
+
+
 @dataclass(frozen=True)
 class Candidate:
     player_id: str
@@ -308,6 +357,7 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
                 listings.append(c)
 
     buffer = bid_buffer(bid_premiums(s))
+    pts = latest_points_forecasts(s)
     counts: dict[str, int] = {}
     for user in s.scalars(select(m.AppUser)):
         mid = user.manager_id
@@ -324,6 +374,30 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
             else []
         )
         squad = [c for pid, mv in squad_rows if (c := cand(pid, mv))]
+        slots = (
+            dict(
+                s.execute(
+                    select(m.SquadSnapshot.player_id, m.SquadSnapshot.lineup_slot).where(
+                        m.SquadSnapshot.manager_id == mid, m.SquadSnapshot.snapshot_date == day
+                    )
+                ).all()
+            )
+            if day
+            else {}
+        )
+        lineup_squad = [
+            LineupPlayer(
+                pid,
+                f"{players[pid].first_name} {players[pid].last_name}".strip(),
+                players[pid].position,
+                pts.get(pid, 0.0)
+                if players[pid].status == 0
+                else 0.0,  # injured or without a game: 0
+                slots.get(pid),
+            )
+            for pid, _ in squad_rows
+            if pid in players
+        ]
         budget = s.scalar(
             select(m.MyBudget.budget)
             .where(m.MyBudget.manager_id == mid)
@@ -340,7 +414,7 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
             delete(m.Recommendation).where(
                 m.Recommendation.manager_id == mid,
                 m.Recommendation.day == today,
-                m.Recommendation.action.in_(["buy", "sell"]),
+                m.Recommendation.action.in_(["buy", "sell", "lineup"]),
             )
         )
         items_all = [("buy", p.candidate, p) for p in plans] + [("sell", c, None) for c in sells]
@@ -382,7 +456,30 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
                     },
                 )
             )
-        counts[mid] = len(plans) + len(sells)
+        if (lp := lineup_payload(lineup_squad)) is not None:
+            moved = (
+                f" (now {lp['current_formation']}, {lp['current_total']} points)"
+                if lp["current_total"] is not None
+                else ""
+            )
+            s.add(
+                m.Recommendation(
+                    day=today,
+                    action="lineup",
+                    player_id=None,
+                    manager_id=mid,
+                    rationale=(
+                        f"Best formation {lp['formation']} with about {lp['expected_total']} expected points{moved}."
+                        + (
+                            f" Gain: {lp['gain']:+} points."
+                            if lp["changed"]
+                            else " Your lineup is already the best one."
+                        )
+                    ),
+                    payload={"model": MODEL_POINTS, **lp},
+                )
+            )
+        counts[mid] = len(plans) + len(sells) + (1 if lp is not None else 0)
     return counts
 
 
