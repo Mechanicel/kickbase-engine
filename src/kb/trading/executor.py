@@ -25,6 +25,7 @@ from kb.collectors.models import Budget, Market, Squad
 from kb.settings import Settings
 from kb.storage import models as m
 from kb.trading import switches
+from kb.trading.dryrun import open_bids
 
 log = logging.getLogger(__name__)
 
@@ -137,8 +138,11 @@ def execute_user(
                     problem = "offer is gone"
                 elif not offer.price <= amount <= offer.price * MAX_BID_OVER_PRICE:
                     problem = "price changed"
-                elif budget - amount < min(0, details.get("budget_after_plan") or 0):
-                    problem = "budget no longer fits the plan"
+                else:
+                    with factory() as s:  # money tied up in bids that are still running
+                        committed = sum(open_bids(s, manager_id, now, live=True).values())
+                    if budget - committed - amount < min(0, details.get("budget_after_plan") or 0):
+                        problem = "budget no longer fits the plan"
             if problem:
                 counts["skipped"] += 1
                 _finish(factory, action_id, "skipped", problem)

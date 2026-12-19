@@ -517,3 +517,69 @@ def test_budget_refresh_flags_a_rejected_password_and_stops(env):
     assert refresh_user_budgets(factory, settings, make_client=make) == {"5": "rejected"}
     assert refresh_user_budgets(factory, settings, make_client=make) == {}  # not tried again
     assert calls == ["o@x.de"]
+
+
+def test_bids_already_sent_count_against_the_budget(env):
+    from datetime import timedelta as td
+
+    from kb.trading import switches
+    from kb.trading.executor import execute_user
+
+    factory, live = _live_setup(env)
+    now = datetime.now(UTC)
+    offer = {
+        "i": "1",
+        "n": "B",
+        "tid": "9",
+        "pos": 3,
+        "st": 0,
+        "mvt": 1,
+        "tfhmvt": 0,
+        "mv": 600,
+        "prc": 600,
+        "exs": 3600,
+    }
+
+    class Market(FakeKickbase):
+        def market(self):
+            return {
+                "it": [offer, {**offer, "i": "2"}],
+                "mvud": "2099-01-01T21:00:00Z",
+                "day": 1,
+                "sn": "x",
+            }
+
+        def budget(self):
+            return {"b": 1000}
+
+        def place_bid(self, player_id, price):
+            self.sent.append(("buy", player_id))
+            return {}
+
+    end = (now + td(hours=1)).isoformat()
+    with factory.begin() as s:
+        s.query(models.TradeAction).delete()
+        switches.set_verified(s, "buy", True)
+        for pid in ("1", "2"):
+            s.add(
+                models.TradeAction(
+                    day=now.date(),
+                    manager_id=ME,
+                    kind="buy",
+                    player_id=pid,
+                    amount=600,
+                    expected_gain=1,
+                    mode="dry_run",
+                    status="planned",
+                    details={
+                        "planned_at": now.isoformat(),
+                        "expires_at": end,
+                        "budget_after_plan": 100,
+                    },
+                )
+            )
+    fake = Market()
+    result = execute_user(factory, live, ME, make_client=lambda *_: fake)
+    assert (
+        result["done"] == 1 and result["skipped"] == 1 and len(fake.sent) == 1
+    )  # 1000 covers only one
