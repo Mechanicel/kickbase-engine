@@ -25,7 +25,7 @@ MAX_BUY_CANDIDATES = 8
 @dataclass(frozen=True)
 class Limits:
     min_squad_at_lock: int = 11
-    max_squad: int = 16  # assumption: the league's `mppu` (max players per user)
+    max_squad: int = 16  # confirmed by the owner (matches the league field `mppu`)
     max_debt_share: float = (
         0.33  # assumption: overdraft cap as share of squad value, not documented
     )

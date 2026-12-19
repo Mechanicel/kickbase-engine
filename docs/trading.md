@@ -18,11 +18,12 @@ of buying again if the squad drops below 11.
   than a third of the squad value.
 - Budget assumes all bids win, squad size assumes none does.
 
+- Maximum squad size: 16 (confirmed by the owner).
+
 ## Assumptions that are not confirmed
 
 - A negative budget at kickoff means no points (only a newspaper source, no official page found).
 - There is no official maximum overdraft; 33 % of the squad value is our own cap.
-- Maximum squad 16 (the league field `mppu`, meaning not verified).
 - 10,000 money per expected point; 80 % chance that a bid with our buffer wins.
 
 ## Live trading
