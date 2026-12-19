@@ -28,6 +28,7 @@ from kb.pipeline.baselines import (
 )
 from kb.pipeline.evaluate import bid_premiums
 from kb.pipeline.lineup import LineupPlayer, best_lineup, current_lineup
+from kb.pipeline.review import review
 from kb.storage import models as m
 
 log = logging.getLogger(__name__)
@@ -203,6 +204,16 @@ def latest_mv_forecasts(s: Session) -> dict[str, dict[int, float]]:
     return out
 
 
+def latest_value_days(s: Session) -> dict[str, date]:
+    """The market value day each player's newest forecast is based on."""
+    rows = s.execute(
+        select(m.Prediction.player_id, func.max(m.Prediction.made_on))
+        .where(m.Prediction.model_version == MODEL_MV)
+        .group_by(m.Prediction.player_id)
+    )
+    return {pid: day for pid, day in rows}
+
+
 def latest_points_forecasts(s: Session) -> dict[str, float]:
     """Newest expected points for the next game per player (only players with a coming game)."""
     last = (
@@ -358,6 +369,7 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
 
     buffer = bid_buffer(bid_premiums(s))
     pts = latest_points_forecasts(s)
+    value_days = latest_value_days(s)
     counts: dict[str, int] = {}
     for user in s.scalars(select(m.AppUser)):
         mid = user.manager_id
@@ -439,6 +451,7 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
                     ),
                     payload={
                         "model": MODEL_MV,
+                        "as_of": value_days[c.player_id].isoformat(),
                         "price": c.price,
                         "pred_1d": c.pred1,
                         "pred_3d": c.pred3,
@@ -491,7 +504,14 @@ def run_forecasts(factory: sessionmaker[Session], now: datetime | None = None) -
         n_pred = predict(s, now)
     with factory.begin() as s:
         recs = recommend(s, now.date() if now else None)
-    return {"features": n_feat, "predictions": n_pred, "recommendations": recs}
+    with factory.begin() as s:
+        reviewed = review(s)
+    return {
+        "features": n_feat,
+        "predictions": n_pred,
+        "recommendations": recs,
+        "reviewed": reviewed,
+    }
 
 
 def live_quality(s: Session) -> dict:

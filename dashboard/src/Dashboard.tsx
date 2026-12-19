@@ -5,6 +5,7 @@ import {
   type LeagueManager,
   type Listing,
   type Me,
+  type Performance,
   type LineupSuggestion,
   type Recommendation,
   type SquadPlayer,
@@ -142,9 +143,31 @@ function Lineup({ lineup }: { lineup: LineupSuggestion | null }) {
   );
 }
 
+function Track({ data }: { data: Performance | null }) {
+  const h = data?.["3"]?.buy.n || data?.["3"]?.sell.n ? "3" : "1";
+  const p = data?.[h];
+  if (!p || (!p.buy.n && !p.sell.n))
+    return <p className="muted small">Track record: nothing to check yet, results appear one day after a suggestion.</p>;
+  return (
+    <section>
+      <h2>
+        Track record after {h} {h === "1" ? "day" : "days"}
+      </h2>
+      <p className="muted small">
+        Buy: {p.buy.right} of {p.buy.n} players rose
+        {p.buy.money != null && `, result at the suggested bids ${money(p.buy.money)}`}. Sell: {p.sell.right} of{" "}
+        {p.sell.n} players fell{p.sell.money != null && `, losses avoided ${money(p.sell.money)}`}.
+        {p.bids.contested > 0 &&
+          ` Of ${p.bids.contested} players someone else bought, the suggested bid would have won ${p.bids.would_have_won}.`}
+      </p>
+    </section>
+  );
+}
+
 function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => void }) {
   const tips = useLoad(() => api.recommendations(), []);
   const quality = useLoad(() => api.quality(), []);
+  const track = useLoad(() => api.performance(), []);
   if (tips.error) return <p className="error">{tips.error}</p>;
   if (!tips.data) return <p className="muted">Loading…</p>;
   const q = quality.data?.horizons["3"];
@@ -168,6 +191,7 @@ function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => voi
         onSelect={onSelect}
       />
       <Lineup lineup={tips.data.lineup} />
+      <Track data={track.data} />
       <p className="muted small">
         Forecast quality, checked against what really happened:{" "}
         {q && q.n > 0

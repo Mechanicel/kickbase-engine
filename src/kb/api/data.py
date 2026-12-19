@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from kb.api.deps import get_factory, require_user
 from kb.pipeline.forecast import latest_mv_forecasts, live_quality
+from kb.pipeline.review import HORIZONS, summarize
 from kb.storage import models as m
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
@@ -211,3 +212,17 @@ def model_quality(factory: sessionmaker[Session] = Depends(get_factory)) -> dict
     """Live check of stored forecasts against what happened (empty until some days have passed)."""
     with factory() as s:
         return live_quality(s)
+
+
+@router.get("/performance")
+def performance(
+    user: dict = Depends(require_user), factory: sessionmaker[Session] = Depends(get_factory)
+) -> dict:
+    """How this user's past recommendations turned out."""
+    with factory() as s:
+        rows = s.execute(
+            select(m.Recommendation.action, m.Recommendation.outcome).where(
+                m.Recommendation.manager_id == user["manager_id"]
+            )
+        ).all()
+    return {str(h): summarize([(a, o) for a, o in rows], h) for h in HORIZONS}

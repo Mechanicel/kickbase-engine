@@ -73,6 +73,12 @@ export interface Quality {
   model: string;
   horizons: Record<string, { n: number; direction_hit: number | null; mae: number | null }>;
 }
+export interface Tally {
+  n: number;
+  right: number;
+  money: number | null;
+}
+export type Performance = Record<string, { buy: Tally; sell: Tally; bids: { contested: number; would_have_won: number } }>;
 export interface History {
   name: string;
   series: { day: string; market_value: number }[];
@@ -121,6 +127,7 @@ export const api = {
   league: () =>
     request<{ snapshot_date: string | null; managers: LeagueManager[] }>("/api/league"),
   recommendations: () => request<Recommendations>("/api/recommendations"),
+  performance: () => request<Performance>("/api/performance"),
   quality: () => request<Quality>("/api/model-quality"),
   history: (id: string, days = 92) => request<History>(`/api/players/${id}/history?days=${days}`),
 };

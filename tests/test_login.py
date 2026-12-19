@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -299,3 +299,36 @@ def test_save_activities_is_idempotent_and_parses_transfers(env):
     with factory() as s:
         r = bid_premiums(s)
         assert r["usable"] == 1 and round(r["median"], 4) == 0.05
+
+
+def test_review_writes_outcomes_and_performance_is_per_user(env):
+    from kb.pipeline.review import review
+
+    _, factory = env
+    day = date.today() - timedelta(days=1)
+    with factory.begin() as s:
+        s.add(models.MarketValueDaily(player_id="1", day=day, market_value=100, change_day=0))
+        s.add(
+            models.Recommendation(
+                day=day,
+                action="sell",
+                player_id="1",
+                manager_id=ME,
+                rationale="r",
+                payload={"as_of": day.isoformat()},
+            )
+        )
+    with factory() as s:
+        pass
+    with factory.begin() as s:
+        s.query(models.MarketValueDaily).filter_by(player_id="1", day=date.today()).update(
+            {"market_value": 90}
+        )
+    with factory.begin() as s:
+        assert review(s) == 1
+    with factory.begin() as s:
+        assert review(s) == 0  # nothing new the second time
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    perf = c.get("/api/performance").json()
+    assert perf["1"]["sell"] == {"n": 1, "right": 1, "money": 10}

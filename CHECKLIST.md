@@ -7,7 +7,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Read the playbook, created folder structure and scaffold
 - [x] Inspected the Terraform repo: provider `bpg/proxmox`, VM `kickbase` exists (details in `CLAUDE.local.md`)
 - [x] Answer the open questions below
-- [ ] Create the Git repo (public, GitHub); check beforehand that nothing private is inside
+- [x] Public GitHub repo created; checked that nothing private is inside
 - [x] Fetch the OpenAPI file from kevinskyba/kickbase-api-doc, confirm the endpoints needed
 
 ## Phase 1: Collect data (1 to 2 weekends)
@@ -40,20 +40,20 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Ansible role `kickbase_app` (private infra repo): clone, `.env` from vault file, `docker compose up -d --build`; applied, db + worker run on the VM
 - [x] Reverse proxy entry `kickbase.<home domain>` (home network only, wildcard certificate) -> api port 8000
 - [x] Ansible re-run: db, worker and api run on the VM; `/health` answers through the reverse proxy
-- [ ] Check VM: Docker installed, resources 2 vCPU / 4 GB / 30 GB are enough
+- [x] VM checked (19 Dec): 2 vCPU, 3.1 GB of 3.8 GB available, 24 GB of 30 GB disk free; Docker build cache grows (about 1 GB, can be pruned)
 - [x] Backups: intentionally none (owner's decision; the data can be re-fetched, only the daily history since the start is lost)
 - [x] CI on GitHub Actions (ruff, pytest, kernel with ASan/UBSan): green
 - [x] First full collection ran on the VM (5 managers, 78 players)
-- [ ] **First scheduled daily run in production** (expected 22:30)
+- [x] **First scheduled daily run in production** (18 Dec 22:30: waited for the value update, finished 22:36)
 
 ## Web UI and login (decided: two users, Kickbase login)
 - [x] Login with the Kickbase account (one Kickbase call per login, signed session cookie, throttling, allowlist)
 - [x] Per-user budget, `app_user` table (consent flag, encrypted credentials, per-user auto-trade switch), migration 0003
 - [x] Read-only API: my squad, market, league, market value history; all behind the session
 - [x] React dashboard served by the API (login, squad, market, league, player chart)
-- [ ] Owner adds `APP_SESSION_SECRET`, `APP_ENCRYPTION_KEY`, `APP_ALLOWED_MANAGER_IDS`, `APP_COOKIE_SECURE=true` to the vault `.env`, then re-runs Ansible
-- [ ] Find the second user's Kickbase manager id (verify at her first login that it is one of the tracked managers)
-- [ ] First real login of both users (done by them, not by Claude)
+- [x] Login settings added to the vault `.env`, Ansible re-run
+- [x] Second user configured and logged in
+- [x] First real login of both users
 - [x] Team names instead of team ids in the UI (from the player details endpoint)
 
 ## Phase 2: Baselines
@@ -64,7 +64,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Evaluation: `kb run evaluate` (backtest) and live check of stored forecasts (`/api/model-quality`)
 - [x] Longer history: 365 days of market values loaded (`kb run backfill`), baseline re-checked on a full year (v2)
 - [x] Daily player details collected: status list, start probability, team names (`player_daily`, `team`)
-- [ ] Run the backfill once on the VM after deploying
+- [x] History backfill run on the VM
 - [ ] Re-check the baselines after a few weeks of live forecasts (the live quality numbers fill up day by day)
 
 ## Phase 3: Models
@@ -76,7 +76,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 
 ## Phase 4: Decisions
 - [x] League transfer history collected (`league_event`, `league_transfer`, `kb run backfill-events`), premiums analysed, see `docs/transfers.md`
-- [ ] Run `kb run backfill-events` once on the VM after deploying
+- [x] Feed backfill run on the VM
 - [x] Transfer valuation: expected gain, bid suggestion (asking price + buffer, capped by gain and shared budget), ranking
 - [ ] Sell logic, budget must never be negative on matchday
 - [ ] Auto-trading `trading/`: dry-run as default, limits (budget, max per day/bid), kill switch, action log; go live only after weeks of successful dry runs
@@ -84,7 +84,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [ ] Use the lineup lock time and the start probability in the lineup suggestion
 - [ ] Monte Carlo simulation of matchdays
 - [ ] `lineup` job 90 min before kickoff
-- [ ] Review: which recommendations paid off
+- [x] Review: outcome of every buy/sell suggestion after 1 and 3 days, bid compared with the next purchase, "Track record" in the UI (`/api/performance`)
 
 ## Phase 5: Dashboard and extra sources
 - [x] React + TypeScript dashboard (done early, see "Web UI and login"); recommendations will appear there
