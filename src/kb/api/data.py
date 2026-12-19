@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from kb.api.deps import get_factory, require_user
+from kb.api.deps import get_factory, get_settings, require_user
 from kb.pipeline.forecast import latest_mv_forecasts, live_quality
 from kb.pipeline.review import HORIZONS, summarize
+from kb.settings import Settings
 from kb.storage import models as m
+from kb.trading import switches
 
 router = APIRouter(prefix="/api", dependencies=[Depends(require_user)])
 
@@ -226,3 +229,102 @@ def performance(
             )
         ).all()
     return {str(h): summarize([(a, o) for a, o in rows], h) for h in HORIZONS}
+
+
+class Toggle(BaseModel):
+    enabled: bool
+
+
+class Pause(BaseModel):
+    paused: bool
+
+
+def _trading_state(s: Session, settings: Settings, manager_id: str) -> dict:
+    user = s.get(m.AppUser, manager_id)
+    enabled = bool(user and user.auto_trade_enabled)
+    paused = switches.is_paused(s)
+    has_creds = bool(user and user.credentials_enc and not user.credentials_failed_at)
+    return {
+        "auto_trade_enabled": enabled,
+        "paused": paused,
+        "mode": "dry_run",
+        "blockers": switches.blockers(
+            dry_run_setting=settings.dry_run,
+            paused=paused,
+            user_enabled=enabled,
+            has_credentials=has_creds,
+        ),
+    }
+
+
+@router.get("/trading")
+def trading(
+    user: dict = Depends(require_user),
+    factory: sessionmaker[Session] = Depends(get_factory),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """The planned trades of the newest planning day, the switches and why nothing is executed."""
+    with factory() as s:
+        day = s.scalar(
+            select(func.max(m.TradeAction.day)).where(
+                m.TradeAction.manager_id == user["manager_id"]
+            )
+        )
+        teams = _teams(s)
+        rows = (
+            s.execute(
+                select(m.TradeAction, m.Player)
+                .join(m.Player, m.Player.id == m.TradeAction.player_id)
+                .where(m.TradeAction.manager_id == user["manager_id"], m.TradeAction.day == day)
+                .order_by(m.TradeAction.kind.desc(), m.TradeAction.id)
+            ).all()
+            if day
+            else []
+        )
+        return {
+            **_trading_state(s, settings, user["manager_id"]),
+            "day": day.isoformat() if day else None,
+            "actions": [
+                {
+                    **_player_dict(p, teams),
+                    "kind": a.kind,
+                    "amount": a.amount,
+                    "expected_gain": a.expected_gain,
+                    "budget_after_plan": a.details.get("budget_after_plan"),
+                    "budget_stale": a.details.get("budget_stale"),
+                    "note": a.details.get("note"),
+                }
+                for a, p in rows
+            ],
+        }
+
+
+@router.post("/trading/enabled")
+def set_enabled(
+    body: Toggle,
+    user: dict = Depends(require_user),
+    factory: sessionmaker[Session] = Depends(get_factory),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """A user's own switch. Only ever changes the signed-in user."""
+    with factory.begin() as s:
+        row = s.get(m.AppUser, user["manager_id"])
+        if row is None:
+            raise HTTPException(404, "sign in again")
+        row.auto_trade_enabled = body.enabled
+        s.flush()
+        return _trading_state(s, settings, user["manager_id"])
+
+
+@router.post("/trading/pause")
+def set_pause(
+    body: Pause,
+    user: dict = Depends(require_user),
+    factory: sessionmaker[Session] = Depends(get_factory),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Stop (or resume) trading for everyone. Any signed-in user may do it."""
+    with factory.begin() as s:
+        switches.set_paused(s, body.paused, user["manager_id"])
+        s.expire_all()
+        return _trading_state(s, settings, user["manager_id"])

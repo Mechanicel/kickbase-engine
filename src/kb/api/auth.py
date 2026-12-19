@@ -116,6 +116,7 @@ def login(
                     "kickbase_email": stmt.excluded.kickbase_email,
                     "credentials_enc": stmt.excluded.credentials_enc,  # unchecked box deletes it
                     "consent_store_credentials": stmt.excluded.consent_store_credentials,
+                    "credentials_failed_at": None,
                     "last_login_at": now,
                 },
             )

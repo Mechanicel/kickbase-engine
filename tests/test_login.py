@@ -332,3 +332,88 @@ def test_review_writes_outcomes_and_performance_is_per_user(env):
     c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
     perf = c.get("/api/performance").json()
     assert perf["1"]["sell"] == {"n": 1, "right": 1, "money": 10}
+
+
+def _plan_setup(factory):
+    now = datetime.now(UTC)
+    with factory.begin() as s:
+        s.add(models.MyBudget(manager_id=ME, fetched_at=now, budget=0))
+        for h, v in ((1, -0.05), (3, -0.20)):
+            s.add(
+                models.Prediction(
+                    model_version="baseline-momentum-v2",
+                    player_id="1",
+                    made_on=date.today(),
+                    target="market_value_pct",
+                    horizon_days=h,
+                    value=v,
+                )
+            )
+        s.query(models.SquadSnapshot).update({"market_value": 5_000_000})
+
+
+def test_dry_run_logs_once_and_the_switches_never_allow_real_trading(env):
+    from kb.trading.dryrun import run_dry_run
+
+    _, factory = env
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    _plan_setup(factory)
+    with factory.begin() as s:
+        assert run_dry_run(s) == {ME: 1}  # sell the falling player
+    with factory.begin() as s:
+        assert run_dry_run(s) == {ME: 0}  # nothing is logged twice
+    r = c.get("/api/trading").json()
+    assert [(a["kind"], a["name"], a["amount"]) for a in r["actions"]] == [
+        ("sell", "A B", 5_000_000)
+    ]
+    assert r["mode"] == "dry_run" and "live trading is not built yet" in r["blockers"]
+    on = c.post("/api/trading/enabled", json={"enabled": True}).json()
+    assert on["auto_trade_enabled"] and on["blockers"]  # still blocked
+    paused = c.post("/api/trading/pause", json={"paused": True}).json()
+    assert paused["paused"] and "trading is paused for everyone" in paused["blockers"]
+    with factory() as s:
+        row = s.scalar(select(models.TradeAction))
+        assert row.mode == "dry_run" and row.status == "planned"
+
+
+def test_trading_routes_need_login(env):
+    c = make_client(env)
+    assert c.get("/api/trading").status_code == 401
+    assert c.post("/api/trading/enabled", json={"enabled": True}).status_code == 401
+    assert c.post("/api/trading/pause", json={"paused": True}).status_code == 401
+
+
+def test_budget_refresh_flags_a_rejected_password_and_stops(env):
+    from kb.pipeline.budgets import refresh_user_budgets
+
+    _, factory = env
+    enc = Fernet(KEY.encode()).encrypt(b"old-password").decode()
+    with factory.begin() as s:
+        s.add(
+            models.AppUser(
+                manager_id="5",
+                kickbase_email="o@x.de",
+                credentials_enc=enc,
+                consent_store_credentials=True,
+            )
+        )
+    calls = []
+    login = _stub_login({"o@x.de": ("new-password", "5", "Other")})
+
+    def make(email, pw):
+        calls.append(email)
+
+        class Client:
+            def login(self):
+                login(email, pw)
+
+            def close(self):
+                pass
+
+        return Client()
+
+    settings = Settings(app_encryption_key=KEY, kickbase_league_id="1", kickbase_email="me@x.de")
+    assert refresh_user_budgets(factory, settings, make_client=make) == {"5": "rejected"}
+    assert refresh_user_budgets(factory, settings, make_client=make) == {}  # not tried again
+    assert calls == ["o@x.de"]

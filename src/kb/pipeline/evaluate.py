@@ -151,3 +151,67 @@ def bid_premiums(s: Session) -> dict:
             "max": max(prem),
         }
     return out
+
+
+PRICE_CLASSES = (("cheap (< 2 M)", 0, 2_000_000), ("middle (2-10 M)", 2_000_000, 10_000_000),
+                 ("expensive (>= 10 M)", 10_000_000, 10**12))  # fmt: skip
+
+
+def market_study(s: Session, *, now) -> dict:
+    """What happened to every offer seen on the market, per price class: how many were bought, at what
+    premium, and how the value moved over the next 3 days. Uses only stored data."""
+    values: dict[str, dict] = defaultdict(dict)
+    for pid, day, v in s.execute(
+        select(
+            m.MarketValueDaily.player_id, m.MarketValueDaily.day, m.MarketValueDaily.market_value
+        )
+    ):
+        if v > 0:
+            values[pid][day] = float(v)
+    buys: dict[str, list] = defaultdict(list)
+    for pid, at, price in s.execute(
+        select(
+            m.LeagueTransfer.player_id, m.LeagueTransfer.occurred_at, m.LeagueTransfer.price
+        ).where(m.LeagueTransfer.kind == "buy")
+    ):
+        buys[pid].append((at, price))
+    offers: dict[tuple, dict] = {}
+    for ls in s.execute(
+        select(
+            m.MarketListing.player_id,
+            m.MarketListing.fetched_at,
+            m.MarketListing.expires_at,
+            m.MarketListing.price,
+        ).order_by(m.MarketListing.fetched_at)
+    ):
+        # the same offer is seen several times; its end time is stable to within a minute or two
+        key = (ls.player_id, ls.expires_at.replace(minute=0, second=0, microsecond=0))
+        offers.setdefault(
+            key,
+            {"pid": ls.player_id, "first": ls.fetched_at, "end": ls.expires_at, "price": ls.price},
+        )
+
+    out = {}
+    for label, lo, hi in PRICE_CLASSES:
+        group = [o for o in offers.values() if lo <= o["price"] < hi and o["end"] < now]
+        premiums, changes, bought = [], [], 0
+        for o in group:
+            sold = [
+                p
+                for at, p in buys.get(o["pid"], [])
+                if o["first"] <= at <= o["end"] + timedelta(hours=1)
+            ]
+            if sold:
+                bought += 1
+                premiums.append(sold[0] / o["price"] - 1)
+            day = value_day_in_effect(o["first"])
+            series = values.get(o["pid"], {})
+            if day in series and day + timedelta(days=3) in series:
+                changes.append(series[day + timedelta(days=3)] / series[day] - 1)
+        out[label] = {
+            "offers_ended": len(group),
+            "bought": bought,
+            "mean_premium": st.mean(premiums) if premiums else None,
+            "mean_value_change_3d": st.mean(changes) if changes else None,
+        }
+    return out

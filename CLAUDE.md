@@ -3,7 +3,7 @@
 Data pipeline + forecasting engine for Kickbase (season mode, 1 league, two users). This repo is public.
 Daily after the market value update (~22:00): fetch data → store → forecasts → recommendations.
 Two people use it (the owner and a second league member), each logging in to the web UI with their own Kickbase account. One collector account (from `.env`) fetches the shared league data; per-user calls only need that user's token.
-Goal: the engine will eventually buy and sell on its own for each user who opted in (phase 4). Until then it only recommends. Auto-trading only with dry-run as the default, per-user switch, limits (budget, max per day/bid) and a kill switch.
+Goal: the engine will eventually buy and sell on its own for each user who opted in (phase 4). Until then it only recommends. Auto-trading only with dry-run as the default, per-user switch, limits (lock rules on budget and squad size, a minimum gain per action) and a kill switch.
 
 Architecture source of truth: the design playbook "Kickbase-Engine: Architektur-Entwurf" (kept outside the repo).
 Progress: `CHECKLIST.md`. Decisions: `docs/decisions.md`.
@@ -24,7 +24,7 @@ C++20 kernel `kbcore` (computes only, no I/O) + Python 3.12 shell (API client, P
 ## Rules
 1. The kernel stays pure: no network, no DB, no files. I/O belongs in the Python shell.
 2. Kickbase API (unofficial, v4, docs: github.com/kevinskyba/kickbase-api-doc): poll politely, pauses between calls, cache, one main run per day. No bulk requests.
-3. Real actions (bid/sell) only via `src/kb/trading/`, default `DRY_RUN=true`, every action is logged.
+3. Real actions (bid/sell) only via `src/kb/trading/`, default `DRY_RUN=true`, every action is logged. Live execution is not built; see `docs/trading.md`.
 4. Store every API response unchanged as JSONB in `raw_response` first, parse afterwards.
 5. Always persist `prediction` and `recommendation` (for later evaluation).
 6. Every ML model must beat its rule-based baseline, otherwise the rule stays. Time-based splits, no random split.

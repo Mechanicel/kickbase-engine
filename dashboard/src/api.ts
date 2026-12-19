@@ -79,6 +79,24 @@ export interface Tally {
   money: number | null;
 }
 export type Performance = Record<string, { buy: Tally; sell: Tally; bids: { contested: number; would_have_won: number } }>;
+export interface TradeRow {
+  player_id: string;
+  name: string;
+  kind: "buy" | "sell";
+  amount: number;
+  expected_gain: number;
+  budget_after_plan: number | null;
+  budget_stale: boolean | null;
+  note: string | null;
+}
+export interface Trading {
+  day?: string | null;
+  actions?: TradeRow[];
+  auto_trade_enabled: boolean;
+  paused: boolean;
+  mode: string;
+  blockers: string[];
+}
 export interface History {
   name: string;
   series: { day: string; market_value: number }[];
@@ -128,6 +146,11 @@ export const api = {
     request<{ snapshot_date: string | null; managers: LeagueManager[] }>("/api/league"),
   recommendations: () => request<Recommendations>("/api/recommendations"),
   performance: () => request<Performance>("/api/performance"),
+  trading: () => request<Trading>("/api/trading"),
+  setAutoTrade: (enabled: boolean) =>
+    request<Trading>("/api/trading/enabled", { method: "POST", body: JSON.stringify({ enabled }) }),
+  setPaused: (paused: boolean) =>
+    request<Trading>("/api/trading/pause", { method: "POST", body: JSON.stringify({ paused }) }),
   quality: () => request<Quality>("/api/model-quality"),
   history: (id: string, days = 92) => request<History>(`/api/players/${id}/history?days=${days}`),
 };

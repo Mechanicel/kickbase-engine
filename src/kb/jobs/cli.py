@@ -107,6 +107,7 @@ def run_evaluate() -> None:
         typer.echo(f"points next game: {ev.backtest_points(games, now=datetime.now(UTC))}")
         typer.echo(f"live: {live_quality(s)}")
         typer.echo(f"bid premiums: {ev.bid_premiums(s)}")
+        typer.echo(f"market by price class: {ev.market_study(s, now=datetime.now(UTC))}")
 
 
 @app.command()

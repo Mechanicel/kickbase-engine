@@ -75,3 +75,5 @@ tbody tr:hover { background: var(--surface); }
 .tips li p { grid-column: 1 / -1; margin: 0; }
 .tips-page section + section { margin-top: 1rem; }
 .tips li p.bid { margin: 0.3rem 0 0; color: var(--text); font-size: 0.92rem; }
+.switches { display: flex; gap: 1rem; align-items: center; margin: 0.5rem 0; }
+.switches label { display: flex; gap: 0.4rem; align-items: center; }

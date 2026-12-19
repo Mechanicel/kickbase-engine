@@ -504,12 +504,17 @@ def run_forecasts(factory: sessionmaker[Session], now: datetime | None = None) -
         n_pred = predict(s, now)
     with factory.begin() as s:
         recs = recommend(s, now.date() if now else None)
+    from kb.trading.dryrun import run_dry_run  # late import: dryrun builds on this module
+
+    with factory.begin() as s:
+        planned = run_dry_run(s, now)
     with factory.begin() as s:
         reviewed = review(s)
     return {
         "features": n_feat,
         "predictions": n_pred,
         "recommendations": recs,
+        "planned": planned,
         "reviewed": reviewed,
     }
 

@@ -9,6 +9,7 @@ import {
   type LineupSuggestion,
   type Recommendation,
   type SquadPlayer,
+  type Trading,
 } from "./api";
 import { change, money, pct, POSITION, timeLeft } from "./format";
 import LineChart from "./LineChart";
@@ -164,6 +165,72 @@ function Track({ data }: { data: Performance | null }) {
   );
 }
 
+function TradingPlan() {
+  const [data, setData] = useState<Trading | null>(null);
+  const [error, setError] = useState("");
+  const load = () =>
+    api
+      .trading()
+      .then(setData)
+      .catch((e: Error) => setError(e.message));
+  useEffect(() => {
+    void load();
+  }, []);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return null;
+  const change = async (call: () => Promise<Trading>) => {
+    try {
+      await call();
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const rows = data.actions ?? [];
+  const budget = rows[0]?.budget_after_plan;
+  return (
+    <section>
+      <h2>Trading plan (dry run: nothing is bought or sold)</h2>
+      <div className="switches">
+        <label>
+          <input
+            type="checkbox"
+            checked={data.auto_trade_enabled}
+            onChange={(e) => change(() => api.setAutoTrade(e.target.checked))}
+          />
+          My automatic trading
+        </label>
+        <button onClick={() => change(() => api.setPaused(!data.paused))}>
+          {data.paused ? "Resume trading for everyone" : "Stop all trading"}
+        </button>
+      </div>
+      <p className="muted small">No real trade can happen: {data.blockers.join("; ")}.</p>
+      {rows.length === 0 ? (
+        <p className="muted">Nothing worth doing in the latest plan.</p>
+      ) : (
+        <>
+          <p className="muted small">
+            Plan of {data.day}: {rows[0].note}
+            {budget != null && `. Budget afterwards if all bids win: ${money(budget)}`}
+            {rows[0].budget_stale && " (budget is out of date, sign in again)"}
+          </p>
+          <ul className="tips">
+            {rows.map((r) => (
+              <li key={`${r.kind}-${r.player_id}`}>
+                <strong>
+                  {r.kind === "buy" ? "Bid on" : "Sell"} {r.name}
+                </strong>
+                <span>{money(r.amount)}</span>
+                <span className="muted">gain {money(r.expected_gain)}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
+
 function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => void }) {
   const tips = useLoad(() => api.recommendations(), []);
   const quality = useLoad(() => api.quality(), []);
@@ -191,6 +258,7 @@ function Tips({ onSelect }: { onSelect: (p: { id: string; name: string }) => voi
         onSelect={onSelect}
       />
       <Lineup lineup={tips.data.lineup} />
+      <TradingPlan />
       <Track data={track.data} />
       <p className="muted small">
         Forecast quality, checked against what really happened:{" "}

@@ -68,12 +68,15 @@ def evaluate(
 
 
 def review(s: Session) -> int:
-    """Fill the outcome of all buy/sell recommendations. Returns how many rows changed."""
-    recs = s.scalars(
-        select(m.Recommendation).where(
-            m.Recommendation.action.in_(["buy", "sell"]), m.Recommendation.player_id.is_not(None)
+    """Fill the outcome of all buy/sell recommendations and planned trades. Returns rows changed."""
+    recs = list(
+        s.scalars(
+            select(m.Recommendation).where(
+                m.Recommendation.action.in_(["buy", "sell"]),
+                m.Recommendation.player_id.is_not(None),
+            )
         )
-    ).all()
+    ) + list(s.scalars(select(m.TradeAction)))
     if not recs:
         return 0
     ids = {r.player_id for r in recs}
@@ -97,12 +100,15 @@ def review(s: Session) -> int:
 
     changed = 0
     for r in recs:
-        # older rows have no value day stored; the last run of a day is the evening one, so use that day
-        as_of = date.fromisoformat(r.payload["as_of"]) if r.payload.get("as_of") else r.day
+        is_trade = isinstance(r, m.TradeAction)
+        payload = r.details if is_trade else r.payload
+        action = r.kind if is_trade else r.action
+        # older rows have no value day stored; the last run of a day is the evening one
+        as_of = date.fromisoformat(payload["as_of"]) if payload.get("as_of") else r.day
         out = evaluate(
-            r.action,
+            action,
             as_of,
-            r.payload,
+            payload,
             values.get(r.player_id, {}),
             buys.get(r.player_id, []),
             r.created_at,

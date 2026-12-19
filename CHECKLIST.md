@@ -78,8 +78,11 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] League transfer history collected (`league_event`, `league_transfer`, `kb run backfill-events`), premiums analysed, see `docs/transfers.md`
 - [x] Feed backfill run on the VM
 - [x] Transfer valuation: expected gain, bid suggestion (asking price + buffer, capped by gain and shared budget), ranking
-- [ ] Sell logic, budget must never be negative on matchday
-- [ ] Auto-trading `trading/`: dry-run as default, limits (budget, max per day/bid), kill switch, action log; go live only after weeks of successful dry runs
+- [x] Sell logic: budget and squad rules at the matchday lock, debt allowed before if repairable (`docs/trading.md`)
+- [x] Dry run: exact trade planner, append-only action log, switches (own switch, stop-all, DRY_RUN), daily budget refresh for stored logins
+- [ ] Read the dry-run results after 2 to 4 weeks, decide about live trading (terms of service, both users)
+- [ ] Live execution (POST bid/sell) after a confirmed single test trade
+- [ ] Check the apparent caps of the daily value change (-300k / -500k steps) as a model feature
 - [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab
 - [ ] Use the lineup lock time and the start probability in the lineup suggestion
 - [ ] Monte Carlo simulation of matchdays

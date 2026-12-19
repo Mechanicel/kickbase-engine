@@ -53,6 +53,38 @@ class Player(Base):
     )
 
 
+class TradeAction(Base):
+    """Append-only log of what the planner would do (dry run). Rows are never replaced."""
+
+    __tablename__ = "trade_action"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    day: Mapped[date] = mapped_column(Date)
+    manager_id: Mapped[str] = mapped_column(ForeignKey("manager.id"))
+    kind: Mapped[str] = mapped_column(Text)  # buy | sell
+    player_id: Mapped[str] = mapped_column(Text)
+    amount: Mapped[int] = mapped_column(BigInteger)  # bid, or expected sale proceeds
+    expected_gain: Mapped[float] = mapped_column(Float)
+    mode: Mapped[str] = mapped_column(Text)  # dry_run
+    status: Mapped[str] = mapped_column(Text)  # planned
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+    outcome: Mapped[dict | None] = mapped_column(JSONB)
+
+    __table_args__ = (
+        Index("uq_trade_action", "manager_id", "day", "kind", "player_id", unique=True),
+    )
+
+
+class AppSetting(Base):
+    """Global switches, e.g. the trading kill switch."""
+
+    __tablename__ = "app_setting"
+
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[dict] = mapped_column(JSONB)
+
+
 class LeagueEvent(Base):
     """Every entry of the league activity feed, unchanged (deduplicated by a content hash)."""
 
@@ -180,6 +212,8 @@ class AppUser(Base):
     )  # per-user switch, phase 4
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # set when a stored password was rejected; no further automatic attempts until the next login
+    credentials_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class SquadSnapshot(Base):

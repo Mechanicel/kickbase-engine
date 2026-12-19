@@ -17,3 +17,4 @@
 | Deployment | Ansible role in a private infra repo clones this repo and writes `.env` from an ansible-vault encrypted file |
 | VM | Debian 13 cloud image + cloud-init, provider bpg/proxmox, already exists |
 | Backups | none, by decision of the owner |
+| Trading plan | dry run only; exact search over sale and buy combinations (knapsack); number of actions is whatever pays off (each at least 100k); debt allowed until the next matchday if repairable, budget >= 0 and 11 players at the lock; rebuying costs are charged when the squad falls below 11 |
