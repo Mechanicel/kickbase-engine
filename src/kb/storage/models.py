@@ -207,9 +207,10 @@ class AppUser(Base):
     # Fernet-encrypted Kickbase password, only stored if the user consented (needed for scheduled runs)
     credentials_enc: Mapped[str | None] = mapped_column(Text)
     consent_store_credentials: Mapped[bool] = mapped_column(Boolean, default=False)
-    auto_trade_enabled: Mapped[bool] = mapped_column(
-        Boolean, default=False
-    )  # per-user switch, phase 4
+    auto_trade_enabled: Mapped[bool] = mapped_column(Boolean, default=False)  # per-user switch
+    auto_trade_consent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )  # risk accepted
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # set when a stored password was rejected; no further automatic attempts until the next login

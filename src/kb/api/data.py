@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -233,6 +235,7 @@ def performance(
 
 class Toggle(BaseModel):
     enabled: bool
+    accept_risk: bool = False
 
 
 class Pause(BaseModel):
@@ -241,19 +244,12 @@ class Pause(BaseModel):
 
 def _trading_state(s: Session, settings: Settings, manager_id: str) -> dict:
     user = s.get(m.AppUser, manager_id)
-    enabled = bool(user and user.auto_trade_enabled)
-    paused = switches.is_paused(s)
-    has_creds = bool(user and user.credentials_enc and not user.credentials_failed_at)
+    reasons = switches.blockers(s, settings, user)
     return {
-        "auto_trade_enabled": enabled,
-        "paused": paused,
-        "mode": "dry_run",
-        "blockers": switches.blockers(
-            dry_run_setting=settings.dry_run,
-            paused=paused,
-            user_enabled=enabled,
-            has_credentials=has_creds,
-        ),
+        "auto_trade_enabled": bool(user and user.auto_trade_enabled and user.auto_trade_consent_at),
+        "paused": switches.is_paused(s),
+        "mode": "dry_run" if reasons else "live",
+        "blockers": reasons,
     }
 
 
@@ -311,7 +307,11 @@ def set_enabled(
         row = s.get(m.AppUser, user["manager_id"])
         if row is None:
             raise HTTPException(404, "sign in again")
+        if body.enabled and not body.accept_risk:
+            raise HTTPException(400, "switching on needs the risk to be accepted")
         row.auto_trade_enabled = body.enabled
+        if body.enabled:
+            row.auto_trade_consent_at = datetime.now(UTC)
         s.flush()
         return _trading_state(s, settings, user["manager_id"])
 

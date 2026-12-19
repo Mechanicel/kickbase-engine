@@ -17,6 +17,7 @@ from kb.settings import load_settings
 from kb.storage.db import make_session_factory
 from kb.storage.raw import raw_hook
 from kb.trading.dryrun import run_dry_run
+from kb.trading.executor import execute_all
 
 log = logging.getLogger(__name__)
 TZ = "Europe/Berlin"
@@ -61,8 +62,20 @@ def _forecast(factory) -> None:
         log.exception("budget refresh failed")
     try:
         log.info("forecast: %s", run_forecasts(factory))
+        _execute(factory)
     except Exception:
         log.exception("forecast failed")
+
+
+def _execute(factory) -> None:
+    """Send planned trades (only for users whose switches allow it)."""
+    try:
+        with factory.begin() as s:  # fresh plan right before sending
+            run_dry_run(s, settings=load_settings())
+        if result := execute_all(factory, load_settings()):
+            log.info("executed: %s", result)
+    except Exception:
+        log.exception("execution failed")
 
 
 def job_collect_market() -> None:
@@ -73,7 +86,8 @@ def job_collect_market() -> None:
         with factory.begin() as s:
             log.info("recommend: %s", recommend(s))
         with factory.begin() as s:
-            log.info("dry run: %s", run_dry_run(s))
+            log.info("plan: %s", run_dry_run(s, settings=load_settings()))
+        _execute(factory)
     except Exception:
         log.exception("recommend failed")
 

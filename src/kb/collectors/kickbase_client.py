@@ -29,6 +29,10 @@ class KickbaseAuthError(KickbaseError):
     pass
 
 
+class KickbaseUnknownOutcome(KickbaseError):
+    """A changing request got no clear answer: it may or may not have happened. Never retry."""
+
+
 class KickbaseClient:
     def __init__(
         self,
@@ -60,7 +64,7 @@ class KickbaseClient:
         self.user_id: str | None = None
         self.user_name: str | None = None
 
-    # --- Lebenszyklus -------------------------------------------------
+    # --- Lifecycle ----------------------------------------------------
     def close(self) -> None:
         self._http.close()
 
@@ -131,6 +135,39 @@ class KickbaseClient:
                 self._on_response(path, params, resp.status_code, data)
             return data
         raise KickbaseError(f"GET {path}: too many retries")
+
+    # --- Changing requests (real actions) --------------------------------
+    def _send(self, method: str, path: str, body: dict | None = None) -> Any:
+        """One attempt, no retry: repeating a bid or sale could do it twice."""
+        self._ensure_token()
+        self._throttle()
+        try:
+            resp = self._http.request(
+                method, path, json=body, headers={"Authorization": f"Bearer {self._token}"}
+            )
+        except httpx.HTTPError as exc:
+            raise KickbaseUnknownOutcome(f"{method} {path}: {type(exc).__name__}") from exc
+        if resp.status_code >= 500:
+            raise KickbaseUnknownOutcome(f"{method} {path} -> {resp.status_code}")
+        if resp.status_code >= 400:
+            raise KickbaseError(f"{method} {path} -> {resp.status_code}: {resp.text[:200]}")
+        try:
+            return resp.json()
+        except ValueError:
+            return {}
+
+    def place_bid(self, player_id: str, price: int) -> Any:
+        return self._send(
+            "POST", f"/v4/leagues/{self.league_id}/market/{player_id}/offers", {"price": price}
+        )
+
+    def withdraw_bid(self, player_id: str, offer_id: str) -> Any:
+        return self._send(
+            "DELETE", f"/v4/leagues/{self.league_id}/market/{player_id}/offers/{offer_id}"
+        )
+
+    def sell_to_kickbase(self, player_id: str) -> Any:
+        return self._send("POST", f"/v4/leagues/{self.league_id}/market/{player_id}/sell")
 
     # --- Endpoints (raw JSON; models follow once responses have been inspected) --
     def leagues(self) -> Any:

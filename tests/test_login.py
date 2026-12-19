@@ -367,14 +367,114 @@ def test_dry_run_logs_once_and_the_switches_never_allow_real_trading(env):
     assert [(a["kind"], a["name"], a["amount"]) for a in r["actions"]] == [
         ("sell", "A B", 5_000_000)
     ]
-    assert r["mode"] == "dry_run" and "live trading is not built yet" in r["blockers"]
-    on = c.post("/api/trading/enabled", json={"enabled": True}).json()
-    assert on["auto_trade_enabled"] and on["blockers"]  # still blocked
+    assert r["mode"] == "dry_run" and "your own switch is off" in r["blockers"]
+    assert (
+        c.post("/api/trading/enabled", json={"enabled": True}).status_code == 400
+    )  # risk not accepted
+    on = c.post("/api/trading/enabled", json={"enabled": True, "accept_risk": True}).json()
+    assert on["auto_trade_enabled"] and on["blockers"]  # still blocked: DRY_RUN, not verified
     paused = c.post("/api/trading/pause", json={"paused": True}).json()
     assert paused["paused"] and "trading is paused for everyone" in paused["blockers"]
     with factory() as s:
         row = s.scalar(select(models.TradeAction))
         assert row.mode == "dry_run" and row.status == "planned"
+
+
+class FakeKickbase:
+    """Records what would be sent. `fail` raises an unclear outcome."""
+
+    def __init__(self, value=5_000_000, fail=False):
+        self.sent, self.value, self.fail = [], value, fail
+
+    def login(self):
+        pass
+
+    def close(self):
+        pass
+
+    def market(self):
+        return {"it": [], "mvud": "2099-01-01T21:00:00Z", "day": 1, "sn": "x"}
+
+    def budget(self):
+        return {"b": 0}
+
+    def squad(self, manager_id):
+        player = {"pi": "1", "pn": "B", "tid": "9", "pos": 3, "st": 0, "mv": self.value}
+        return {"u": manager_id, "unm": "me", "it": [player]}
+
+    def sell_to_kickbase(self, player_id):
+        from kb.collectors.kickbase_client import KickbaseUnknownOutcome
+
+        self.sent.append(("sell", player_id))
+        if self.fail:
+            raise KickbaseUnknownOutcome("timeout")
+        return {}
+
+
+def _live_setup(env, *, verified=True):
+    from kb.trading import switches
+    from kb.trading.dryrun import run_dry_run
+
+    _, factory = env
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    c.post("/api/trading/enabled", json={"enabled": True, "accept_risk": True})
+    _plan_setup(factory)
+    with factory.begin() as s:
+        run_dry_run(s)
+        if verified:
+            switches.set_verified(s, "sell", True)
+    live = Settings(
+        dry_run=False, kickbase_email="me@x.de", kickbase_password="pw", kickbase_league_id="1"
+    )
+    return factory, live
+
+
+def _run(factory, settings, fake):
+    from kb.trading.executor import execute_user
+
+    return execute_user(factory, settings, ME, make_client=lambda *_: fake)
+
+
+def test_live_trade_is_sent_exactly_once_and_only_when_everything_allows_it(env):
+    factory, live = _live_setup(env)
+    fake = FakeKickbase()
+    assert _run(factory, live.model_copy(update={"dry_run": True}), fake) == {} and fake.sent == []
+    assert _run(factory, live, fake)["done"] == 1
+    assert _run(factory, live, fake)["done"] == 0  # never a second time
+    assert fake.sent == [("sell", "1")]
+    with factory() as s:
+        row = s.scalar(select(models.TradeAction))
+        assert (row.status, row.mode) == ("done", "live")
+
+
+def test_nothing_is_sent_for_unverified_kinds_or_when_stopped(env):
+    from kb.trading import switches
+
+    factory, live = _live_setup(env, verified=False)
+    fake = FakeKickbase()
+    assert _run(factory, live, fake) == {}
+    with factory.begin() as s:
+        switches.set_verified(s, "buy", True)  # sales are still not verified
+    assert _run(factory, live, fake)["done"] == 0
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+        switches.set_paused(s, True, ME)
+    assert _run(factory, live, fake) == {} and fake.sent == []
+
+
+def test_a_dropped_value_is_skipped_and_an_unclear_result_turns_the_switch_off(env):
+    factory, live = _live_setup(env)
+    cheap = FakeKickbase(value=1_000_000)
+    assert _run(factory, live, cheap)["skipped"] == 1 and cheap.sent == []
+    with factory.begin() as s:
+        s.query(models.TradeAction).update({"status": "planned"})
+    broken = FakeKickbase(fail=True)
+    assert _run(factory, live, broken)["unknown"] == 1
+    with factory() as s:
+        assert s.get(models.AppUser, ME).auto_trade_enabled is False
+        assert s.scalar(select(models.TradeAction)).status == "unknown"
+    assert _run(factory, live, broken) == {} and len(broken.sent) == 1
 
 
 def test_trading_routes_need_login(env):

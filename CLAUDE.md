@@ -24,7 +24,7 @@ C++20 kernel `kbcore` (computes only, no I/O) + Python 3.12 shell (API client, P
 ## Rules
 1. The kernel stays pure: no network, no DB, no files. I/O belongs in the Python shell.
 2. Kickbase API (unofficial, v4, docs: github.com/kevinskyba/kickbase-api-doc): poll politely, pauses between calls, cache, one main run per day. No bulk requests.
-3. Real actions (bid/sell) only via `src/kb/trading/`, default `DRY_RUN=true`, every action is logged. Live execution is not built; see `docs/trading.md`.
+3. Real actions (bid/sell) only via `src/kb/trading/`, default `DRY_RUN=true`, every action is logged. Live execution exists (`trading/executor.py`) and is off unless every switch allows it; see `docs/trading.md`. Never run a test trade or change `DRY_RUN` without the owner asking for that specific action. No attempts to hide automated use.
 4. Store every API response unchanged as JSONB in `raw_response` first, parse afterwards.
 5. Always persist `prediction` and `recommendation` (for later evaluation).
 6. Every ML model must beat its rule-based baseline, otherwise the rule stays. Time-based splits, no random split.

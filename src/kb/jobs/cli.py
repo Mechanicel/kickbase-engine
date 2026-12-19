@@ -72,6 +72,54 @@ def run_backfill_events(max_pages: int = 200) -> None:
         typer.echo(collect_activities(client, factory, max_pages=max_pages, stop_when_known=False))
 
 
+@run.command("test-bid")
+def run_test_bid(player_id: str, price: int, yes: bool = False) -> None:
+    """ONE real bid with the collector account. Needs --yes."""
+    _real_test(yes, lambda c: c.place_bid(player_id, price), player_id)
+
+
+@run.command("test-withdraw")
+def run_test_withdraw(player_id: str, offer_id: str, yes: bool = False) -> None:
+    """Withdraw one bid again. Needs --yes."""
+    _real_test(yes, lambda c: c.withdraw_bid(player_id, offer_id), player_id)
+
+
+@run.command("test-sell")
+def run_test_sell(player_id: str, yes: bool = False) -> None:
+    """ONE real sale to Kickbase with the collector account. Cannot be undone. Needs --yes."""
+    _real_test(yes, lambda c: c.sell_to_kickbase(player_id), player_id)
+
+
+def _real_test(yes: bool, action, player_id: str) -> None:
+    if not yes:
+        raise typer.BadParameter("this changes your Kickbase account; add --yes")
+    s = load_settings()
+    s.require_collector_credentials()
+    with KickbaseClient(
+        s.kickbase_email,
+        s.kickbase_password.get_secret_value(),
+        s.kickbase_league_id,
+        min_interval=1.5,
+    ) as client:
+        client.login()
+        typer.echo(f"response: {action(client)}")
+        market = client.market()
+        entry = [i for i in market.get("it", []) if str(i.get("i")) == player_id]
+        typer.echo(f"market entry now: {entry}")
+
+
+@app.command("verify")
+def verify(kind: str, ok: bool = True) -> None:
+    """Record that a real test of 'buy' or 'sell' worked (or --no-ok to lock it again)."""
+    from kb.trading.switches import set_verified
+
+    if kind not in ("buy", "sell"):
+        raise typer.BadParameter("kind must be buy or sell")
+    with make_session_factory().begin() as s:
+        set_verified(s, kind, ok)
+    typer.echo(f"{kind}: {'verified' if ok else 'locked'}")
+
+
 @run.command("forecast")
 def run_forecast() -> None:
     """Build features, write forecasts and recommendations from the data already stored."""

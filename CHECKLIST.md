@@ -3,7 +3,7 @@
 Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1 first: every day without collecting is missing as training data later.
 
 ## Phase 0: Preparation
-- [ ] Read Kickbase terms regarding automation/auto-trading: the risk of an account ban is the owner's
+- [x] Kickbase terms read: software playing in place of the player is forbidden; the owner accepts the risk for their account
 - [x] Read the playbook, created folder structure and scaffold
 - [x] Inspected the Terraform repo: provider `bpg/proxmox`, VM `kickbase` exists (details in `CLAUDE.local.md`)
 - [x] Answer the open questions below
@@ -81,7 +81,9 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Sell logic: budget and squad rules at the matchday lock, debt allowed before if repairable (`docs/trading.md`)
 - [x] Dry run: exact trade planner, append-only action log, switches (own switch, stop-all, DRY_RUN), daily budget refresh for stored logins
 - [ ] Read the dry-run results after 2 to 4 weeks, decide about live trading (terms of service, both users)
-- [ ] Live execution (POST bid/sell) after a confirmed single test trade
+- [x] Live execution built, off by default (switch with risk consent, DRY_RUN, stop-all, verified kinds)
+- [ ] One confirmed test bid (then withdrawn) and one test sale, then `kb verify`
+- [ ] Owner sets `DRY_RUN=false` in the vault `.env`
 - [ ] Check the apparent caps of the daily value change (-300k / -500k steps) as a model feature
 - [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab
 - [ ] Use the lineup lock time and the start probability in the lineup suggestion

@@ -168,6 +168,7 @@ function Track({ data }: { data: Performance | null }) {
 function TradingPlan() {
   const [data, setData] = useState<Trading | null>(null);
   const [error, setError] = useState("");
+  const [asking, setAsking] = useState(false);
   const load = () =>
     api
       .trading()
@@ -190,13 +191,13 @@ function TradingPlan() {
   const budget = rows[0]?.budget_after_plan;
   return (
     <section>
-      <h2>Trading plan (dry run: nothing is bought or sold)</h2>
+      <h2>{data.mode === "live" ? "Trading plan (LIVE: trades are sent)" : "Trading plan (nothing is sent)"}</h2>
       <div className="switches">
         <label>
           <input
             type="checkbox"
             checked={data.auto_trade_enabled}
-            onChange={(e) => change(() => api.setAutoTrade(e.target.checked))}
+            onChange={(e) => (e.target.checked ? setAsking(true) : void change(() => api.setAutoTrade(false)))}
           />
           My automatic trading
         </label>
@@ -204,7 +205,25 @@ function TradingPlan() {
           {data.paused ? "Resume trading for everyone" : "Stop all trading"}
         </button>
       </div>
-      <p className="muted small">No real trade can happen: {data.blockers.join("; ")}.</p>
+      {asking && (
+        <div className="consent">
+          <p>
+            With this switch on, the engine buys and sells players of your squad on its own, without asking
+            again. The Kickbase terms forbid software that plays in place of the player: your account can be
+            blocked, without refund. Sales cannot be undone, and the forecasts are not yet proven.
+          </p>
+          <button
+            onClick={() => {
+              setAsking(false);
+              void change(() => api.setAutoTrade(true));
+            }}
+          >
+            I accept the risk, switch on
+          </button>
+          <button onClick={() => setAsking(false)}>Cancel</button>
+        </div>
+      )}
+      {data.blockers.length > 0 && <p className="muted small">No real trade happens: {data.blockers.join("; ")}.</p>}
       {rows.length === 0 ? (
         <p className="muted">Nothing worth doing in the latest plan.</p>
       ) : (

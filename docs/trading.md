@@ -1,4 +1,4 @@
-# Trading plan (dry run)
+# Trading: plan and automatic execution
 
 `kb/trading/planner.py` decides which players to sell and to bid on. Nothing is sent to Kickbase; decisions are
 appended to `trade_action` (never replaced) and scored later like the recommendations.
@@ -26,9 +26,28 @@ of buying again if the squad drops below 11.
 - There is no official maximum overdraft; 33 % of the squad value is our own cap.
 - 10,000 money per expected point; 80 % chance that a bid with our buffer wins.
 
-## Live trading
+## Terms of service
 
-Not built. It would need: `DRY_RUN=false`, the global switch not paused, the user's own switch, and stored
-credentials; then a tested `POST` with no blind retries. Request bodies from the community spec (unverified):
-sell to Kickbase `POST .../market/{playerId}/sell` (no body), bid `POST .../market/{playerId}/offers`
-`{"price": n}`, list for sale `POST .../market` `{"pi": id, "prc": n}`.
+The Kickbase terms forbid software that plays the game in place of the player and name account blocking as a
+consequence (English terms, "Abuse & Malware" / "User content"; read 19 Dec 2026). The owner decided to use
+automatic trading for their own account knowing this. The switch in the UI states the risk and has to be
+accepted by each user for their own account. Nothing in this project tries to hide automated use.
+
+## Live trading (`kb/trading/executor.py`)
+
+A real trade is only sent if all of these are true: `DRY_RUN=false`, trading not paused, the user's switch on and
+the risk accepted, usable credentials, and the kind of action (buy/sell) verified once by a real test.
+
+- Each action is claimed in `trade_action` before it is sent and is sent at most once. POSTs are never retried.
+- Market, squad and budget are read again right before; sales run before bids.
+- A timeout or server error leaves the row `unknown` and switches the user off until they look.
+- A run with more than 10 planned actions sends nothing (protection against a broken plan).
+- Only actions planned in the last 15 minutes are sent.
+
+### Verifying (once, with the owner's account)
+
+Request bodies come from the community spec and are untested. Do one test per kind, and check in the app:
+
+    kb run test-bid <playerId> <price> --yes      # then withdraw it: kb run test-withdraw <playerId> <offerId> --yes
+    kb run test-sell <playerId> --yes             # cannot be undone
+    kb verify buy     /    kb verify sell         # only after the test did what it should

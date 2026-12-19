@@ -148,7 +148,10 @@ export const api = {
   performance: () => request<Performance>("/api/performance"),
   trading: () => request<Trading>("/api/trading"),
   setAutoTrade: (enabled: boolean) =>
-    request<Trading>("/api/trading/enabled", { method: "POST", body: JSON.stringify({ enabled }) }),
+    request<Trading>("/api/trading/enabled", {
+      method: "POST",
+      body: JSON.stringify({ enabled, accept_risk: enabled }),
+    }),
   setPaused: (paused: boolean) =>
     request<Trading>("/api/trading/pause", { method: "POST", body: JSON.stringify({ paused }) }),
   quality: () => request<Quality>("/api/model-quality"),

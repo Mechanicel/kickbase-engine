@@ -77,3 +77,5 @@ tbody tr:hover { background: var(--surface); }
 .tips li p.bid { margin: 0.3rem 0 0; color: var(--text); font-size: 0.92rem; }
 .switches { display: flex; gap: 1rem; align-items: center; margin: 0.5rem 0; }
 .switches label { display: flex; gap: 0.4rem; align-items: center; }
+.consent { border: 1px solid var(--down); border-radius: 8px; padding: 0.8rem 1rem; margin: 0.5rem 0; }
+.consent button { margin-right: 0.6rem; }
