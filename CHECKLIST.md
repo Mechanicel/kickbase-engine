@@ -82,8 +82,10 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Dry run: exact trade planner, append-only action log, switches (own switch, stop-all, DRY_RUN), daily budget refresh for stored logins
 - [ ] Read the dry-run results after 2 to 4 weeks, decide about live trading (terms of service, both users)
 - [x] Live execution built, off by default (switch with risk consent, DRY_RUN, stop-all, verified kinds)
-- [ ] One confirmed test bid (then withdrawn) and one test sale, then `kb verify`
-- [ ] Owner sets `DRY_RUN=false` in the vault `.env`
+- [x] Test bid and withdrawal (19 Dec), buying verified: automatic bidding is live for the owner
+- [x] Owner set `DRY_RUN=false` in the vault `.env`
+- [ ] One confirmed test sale, then `kb verify sell`
+- [ ] Use the own open offers shown by the market (`uop`, `ofs`) instead of relying on our log only
 - [ ] Check the apparent caps of the daily value change (-300k / -500k steps) as a model feature
 - [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab
 - [ ] Use the lineup lock time and the start probability in the lineup suggestion
