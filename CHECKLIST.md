@@ -84,7 +84,8 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Live execution built, off by default (switch with risk consent, DRY_RUN, stop-all, verified kinds)
 - [x] Test bid and withdrawal (19 Dec), buying verified: automatic bidding is live for the owner
 - [x] Owner set `DRY_RUN=false` in the vault `.env`
-- [ ] One confirmed test sale, then `kb verify sell`
+- [x] Test sale (20 Dec) works
+- [ ] `kb verify sell` after the fieldable-players fix is deployed
 - [ ] Use the own open offers shown by the market (`uop`, `ofs`) instead of relying on our log only
 - [ ] Check the apparent caps of the daily value change (-300k / -500k steps) as a model feature
 - [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab

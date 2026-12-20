@@ -46,9 +46,9 @@ the risk accepted, usable credentials, and the kind of action (buy/sell) verifie
 
 ### Verifying (once, with the owner's account)
 
-Request bodies come from the community spec. **Bid and withdraw were tested on 19 Dec 2026 and work**: the bid answers
-`{"ofi": <offer id>}`, and the market entry then shows the own offer (`uop`, `uoid`, `ofs`). Selling is not tested yet.
-Do one test per kind, and check in the app:
+Request bodies come from the community spec. **Bid and withdraw were tested on 19 Dec 2026, selling to Kickbase on 20 Dec; all work** (the sale answers `{}` and the
+player leaves the squad): the bid answers
+`{"ofi": <offer id>}`, and the market entry then shows the own offer (`uop`, `uoid`, `ofs`). Do one test per kind, and check in the app:
 
     kb run test-bid <playerId> <price> --yes      # then withdraw it: kb run test-withdraw <playerId> <offerId> --yes
     kb run test-sell <playerId> --yes             # cannot be undone
