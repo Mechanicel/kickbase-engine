@@ -924,3 +924,49 @@ def test_a_new_squad_snapshot_drops_sold_players(env):
             )
         )
         assert sorted(ids) == ["21"]
+
+
+def test_match_events_load_played_games_newest_first_within_the_limit(env):
+    from datetime import timedelta as td
+
+    from kb.pipeline.events import load_match_events
+
+    _, factory = env
+    now = datetime.now(UTC)
+    with factory.begin() as s:
+        for day, played in ((1, 40), (2, None), (3, 70)):
+            s.add(
+                models.Fixture(
+                    match_id=f"m{day}",
+                    season="2026/2027",
+                    matchday=day,
+                    home_id="1",
+                    away_id="2",
+                    kickoff=now - td(days=30 - day),
+                )
+            )
+            s.flush()
+            s.add(models.MatchPerformance(player_id="1", match_id=f"m{day}", points=played))
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+
+        def competition_id(self):
+            return "4"
+
+        def event_types(self):
+            return {"it": [{"i": 7, "ti": "Ball intercepted"}]}
+
+        def player_center(self, competition, player_id, matchday):
+            self.calls.append(matchday)
+            return {"mi": "x", "p": 15, "events": [{"eti": 7, "p": 15, "mt": 3}]}
+
+    client = Client()
+    assert load_match_events(client, factory, limit=1) == {"loaded": 1, "failed": 0, "remaining": 1}
+    assert load_match_events(client, factory, limit=10)["loaded"] == 1
+    assert client.calls == [3, 1]  # newest first, the game not played is skipped
+    assert load_match_events(client, factory) == {"loaded": 0, "remaining": 0}
+    with factory() as s:
+        row = s.get(models.MatchEvent, ("1", "2026/2027", 3))
+        assert row.events == [[7, 15, 3]] and s.get(models.EventType, 7).name == "Ball intercepted"

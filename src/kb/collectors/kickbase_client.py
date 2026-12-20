@@ -213,6 +213,23 @@ class KickbaseClient:
         """League activity feed, 25 entries per page, newest first; `start` is the offset."""
         return self.get(f"/v4/leagues/{self.league_id}/activitiesFeed", start=start)
 
+    def competition_id(self) -> str:
+        """The competition (e.g. a Bundesliga) the configured league plays in."""
+        for league in self.leagues().get("lins", []):
+            if str(league.get("i")) == str(self.league_id):
+                return str(league["cpi"])
+        raise KickbaseError("league not found")
+
+    def player_center(self, competition_id: str, player_id: str, matchday: int) -> Any:
+        return self.get(
+            f"/v4/competitions/{competition_id}/playercenter/{player_id}",
+            dayNumber=matchday,
+            leagueId=self.league_id,
+        )
+
+    def event_types(self) -> Any:
+        return self.get("/v4/live/eventtypes")
+
     def ranking(self) -> Any:
         return self.get(f"/v4/leagues/{self.league_id}/ranking")
 

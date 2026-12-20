@@ -120,6 +120,25 @@ def verify(kind: str, ok: bool = True) -> None:
     typer.echo(f"{kind}: {'verified' if ok else 'locked'}")
 
 
+@run.command("load-events")
+def run_load_events(limit: int = 200) -> None:
+    """Load the point breakdown of games, at most `limit` requests."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    from kb.pipeline.events import load_match_events
+
+    s = load_settings()
+    s.require_collector_credentials()
+    factory = make_session_factory()
+    with KickbaseClient(
+        s.kickbase_email,
+        s.kickbase_password.get_secret_value(),
+        s.kickbase_league_id,
+        min_interval=2.0,
+        on_response=raw_hook(factory),
+    ) as client:
+        typer.echo(load_match_events(client, factory, limit=limit))
+
+
 @run.command("forecast")
 def run_forecast() -> None:
     """Build features, write forecasts and recommendations from the data already stored."""

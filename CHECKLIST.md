@@ -69,6 +69,8 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 
 ## Phase 3: Models
 - [ ] LightGBM market value (features: 1/3/7-day change, points, start rate, status, days to next game, level, position, club)
+- [~] Point events per match: loaded nightly (`docs/match-events.md`)
+- [ ] Test a split-based points forecast against the current rule
 - [ ] LightGBM points (opponent strength, home/away)
 - [ ] Time-based validation
 - [ ] Adopt a model only if it beats the baseline (`retrain` weekly on Monday)

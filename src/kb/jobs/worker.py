@@ -12,6 +12,7 @@ from kb.collectors.kickbase_client import KickbaseClient
 from kb.collectors.models import Market
 from kb.pipeline.budgets import refresh_user_budgets
 from kb.pipeline.collect import collect_daily, collect_market, collect_matchday, values_updated
+from kb.pipeline.events import load_match_events
 from kb.pipeline.forecast import recommend, run_forecasts
 from kb.settings import load_settings
 from kb.storage.db import make_session_factory
@@ -106,6 +107,13 @@ def job_lineups() -> None:
         log.info("lineups: %s", result)
 
 
+def job_load_events() -> None:
+    """At night, politely: how the players' points came about (limited per run)."""
+    factory = make_session_factory()
+    with _client(factory) as client:
+        log.info("match events: %s", load_match_events(client, factory))
+
+
 def build_scheduler() -> BlockingScheduler:
     sched = BlockingScheduler(timezone=TZ)
     common = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
@@ -128,6 +136,9 @@ def build_scheduler() -> BlockingScheduler:
         **common,
     )
     sched.add_job(job_lineups, CronTrigger(minute="*/5", timezone=TZ), id="lineups", **common)
+    sched.add_job(
+        job_load_events, CronTrigger(hour=2, minute=30, timezone=TZ), id="load_events", **common
+    )
     return sched
 
 

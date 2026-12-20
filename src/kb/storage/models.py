@@ -113,6 +113,27 @@ class LeagueTransfer(Base):
     price: Mapped[int] = mapped_column(BigInteger)
 
 
+class MatchEvent(Base):
+    """How a player's points of one matchday came about."""
+
+    __tablename__ = "match_event"
+
+    player_id: Mapped[str] = mapped_column(ForeignKey("player.id"), primary_key=True)
+    season: Mapped[str] = mapped_column(Text, primary_key=True)
+    matchday: Mapped[int] = mapped_column(Integer, primary_key=True)
+    match_id: Mapped[str | None] = mapped_column(Text)
+    points: Mapped[int | None] = mapped_column(Integer)
+    events: Mapped[list] = mapped_column(JSONB)  # [[event type, points, minute], ...]
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EventType(Base):
+    __tablename__ = "event_type"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+
+
 class Team(Base):
     __tablename__ = "team"
 

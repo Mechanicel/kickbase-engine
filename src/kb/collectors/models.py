@@ -191,3 +191,26 @@ class Activity(_Model):
 
 class ActivityFeed(_Model):
     activities: list[Activity] = Field(alias="af")
+
+
+class PointEvent(_Model):
+    type: int = Field(alias="eti")
+    points: int = Field(0, alias="p")
+    minute: int | None = Field(None, alias="mt")
+
+
+class PlayerCenter(_Model):
+    """A player's match: total points and the events they came from."""
+
+    match_id: Id | None = Field(None, alias="mi")
+    points: int | None = Field(None, alias="p")
+    events: list[PointEvent] = Field(default_factory=list)
+
+
+class EventTypeName(_Model):
+    id: int = Field(alias="i")
+    name: str = Field(alias="ti")
+
+
+class EventTypes(_Model):
+    types: list[EventTypeName] = Field(alias="it")
