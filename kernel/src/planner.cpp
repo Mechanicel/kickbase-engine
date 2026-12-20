@@ -71,6 +71,7 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
   std::vector<LineupPlayer> now_all;
   bool keeper_now = false;
   for (const auto& h : squad) {
+    if (!h.fit) continue;
     now_all.push_back({h.position, 1.0, false, h.name});
     keeper_now = keeper_now || h.position == 1;
   }
@@ -133,6 +134,7 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
     bool has_keeper = false;
     for (std::size_t i = 0; i < squad.size(); ++i) {
       if (sold[i]) continue;
+      if (!squad[i].fit) continue;
       everybody.push_back(as_player(squad[i], 1.0));
       has_keeper = has_keeper || squad[i].position == 1;
     }

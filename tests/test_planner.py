@@ -141,3 +141,27 @@ def test_reserves_money_for_the_gap_before_chasing_gains():
     market = [O("gain", 10 * M, 0.20, pos=3), O("filler", 9 * M, -0.01, pos=3)]
     plan = plan_trades(thin(9), market, budget=10 * M, days_to_lock=3)
     assert [a.player_id for a in plan.actions] == ["filler"]
+
+
+def test_injured_players_do_not_count_towards_the_eleven():
+    from dataclasses import replace
+
+    from kb.trading.planner import fieldable
+
+    healthy = squad(11)
+    injured = [*healthy[:-1], replace(healthy[-1], fit=False)]
+    assert fieldable(healthy) == 11 and fieldable(injured) == 10
+    sub = O("sub", 4 * M, -0.01, pos=healthy[-1].position)
+    assert plan_trades(healthy, [sub], budget=20 * M, days_to_lock=3).actions == []
+    plan = plan_trades(injured, [sub], budget=20 * M, days_to_lock=3)
+    assert [a.player_id for a in plan.actions] == ["sub"]  # fill the gap the injury left
+
+
+def test_an_injured_goalkeeper_is_no_goalkeeper():
+    from dataclasses import replace
+
+    s = squad(11)
+    s[0] = replace(s[0], fit=False)
+    keeper = O("gk2", 2 * M, -0.01, pos=1)
+    plan = plan_trades(s, [keeper], budget=20 * M, days_to_lock=3)
+    assert [a.player_id for a in plan.actions] == ["gk2"]

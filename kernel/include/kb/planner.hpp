@@ -10,6 +10,7 @@ struct Holding {
   double pred3;
   double points;
   std::string name;
+  bool fit = true;  // injured or suspended players do not count towards the eleven
 };
 
 struct Offer {

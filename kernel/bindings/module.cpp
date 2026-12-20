@@ -37,7 +37,7 @@ PYBIND11_MODULE(_kbcore, m) {
   // squad: (position, value, pred3, points, name); market: (position, price, bid, pred3, points, name)
   m.def(
       "search_trades",
-      [](const std::vector<std::tuple<int, double, double, double, std::string>>& squad,
+      [](const std::vector<std::tuple<int, double, double, double, std::string, bool>>& squad,
          const std::vector<std::tuple<int, double, double, double, double, std::string, bool>>& market,
          double cash, int phase, bool points_count, int min_squad_at_lock, int max_squad,
          double max_debt_share, double min_gain_per_action, double value_per_point,
@@ -45,8 +45,8 @@ PYBIND11_MODULE(_kbcore, m) {
          int max_buy_candidates, int max_fill_per_position, int max_all_buy_candidates,
          const std::vector<std::string>& formations) {
         std::vector<kb::Holding> holdings;
-        for (const auto& [position, value, pred3, points, name] : squad) {
-          holdings.push_back({position, value, pred3, points, name});
+        for (const auto& [position, value, pred3, points, name, fit] : squad) {
+          holdings.push_back({position, value, pred3, points, name, fit});
         }
         std::vector<kb::Offer> offers;
         for (const auto& [position, price, bid, pred3, points, name, before_lock] : market) {

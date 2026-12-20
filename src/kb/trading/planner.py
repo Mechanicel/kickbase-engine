@@ -50,6 +50,7 @@ class Holding:
     value: int  # market value = what selling to Kickbase pays
     pred3: float
     points: float  # expected points next game
+    fit: bool = True  # injured or suspended players do not count towards the eleven
 
 
 @dataclass(frozen=True)
@@ -93,11 +94,12 @@ def _buy_gain(o: Offer, p_win: float) -> float:
 
 
 def fieldable(holdings: list[Holding]) -> int:
-    """How many of these players can be on the pitch at once (e.g. only one of two goalkeepers)."""
-    if not holdings:
+    """How many of these players can actually play at once: fit ones only, one goalkeeper."""
+    fit = [h for h in holdings if h.fit]
+    if not fit:
         return 0
     return len(
-        best_lineup([LineupPlayer(h.player_id, h.name, h.position, 1.0) for h in holdings]).players
+        best_lineup([LineupPlayer(h.player_id, h.name, h.position, 1.0) for h in fit]).players
     )
 
 
@@ -125,7 +127,7 @@ def _search(
 ) -> tuple[list[int], list[int], bool]:
     """The search over all sale and bid combinations (C++: kernel/src/planner.cpp)."""
     return core.kernel().search_trades(
-        squad=[(h.position, h.value, h.pred3, h.points, h.name) for h in squad],
+        squad=[(h.position, h.value, h.pred3, h.points, h.name, h.fit) for h in squad],
         market=[
             (o.position, o.price, o.bid, o.pred3, o.points, o.name, o.before_lock) for o in market
         ],

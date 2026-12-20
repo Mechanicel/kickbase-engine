@@ -103,7 +103,9 @@ def build_plan(
         p = players.get(pid)
         if p:
             f = forecasts.get(pid, {})
-            squad.append(Holding(pid, name(p), p.position, value, f.get(3, 0.0), pts(p)))
+            squad.append(
+                Holding(pid, name(p), p.position, value, f.get(3, 0.0), pts(p), fit=p.status == 0)
+            )
     owned = {h.player_id for h in squad}
 
     pending = open_bids(s, manager_id, now)
