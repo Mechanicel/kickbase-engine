@@ -1,6 +1,7 @@
 #include "kb/planner.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <numeric>
@@ -141,6 +142,9 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
         }
         score += limits.value_per_point * (lineup_total(players, formations) - now_points);
       }
+      // whole euros (half to even, like Python's round): ties are decided by "fewer actions", never
+      // by rounding noise
+      score = std::nearbyint(score);
       const int actions = n_sold + n_bought;
       // order: least violation, then highest score, then fewest actions
       const bool better =

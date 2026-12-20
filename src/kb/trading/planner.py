@@ -192,7 +192,8 @@ def _search_python(
                         - now_points
                     )
                     score += limits.value_per_point * gain_pts
-                key = (-violation, score, -(n_s + len(bought)))
+                # whole euros: a real tie is decided by "fewer actions", never by rounding noise
+                key = (-violation, round(score), -(n_s + len(bought)))
                 if best_key is None or key > best_key:
                     best_key, best = key, (sold, bought)
 
