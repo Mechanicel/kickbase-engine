@@ -8,6 +8,7 @@ happen often and the tie rules are exercised. Skipped without the kernel, unless
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import random
 
@@ -115,10 +116,11 @@ def random_trade_case(rng):
                 rng.choice([0, 40]),
             )
         )
+    market = [dataclasses.replace(o, before_lock=rng.random() < 0.8) for o in market]
     budget = rng.choice(
         [0, -15_000_000, 3_000_000, 40_000_000, rng.randrange(-30_000_000, 60_000_000)]
     )
-    days = rng.choice([None, 0.5, 3.0, 20.0])
+    days = rng.choice([None, 0.5, 1.5, 3.0, 3.5, 20.0])
     limits = Limits(max_squad=rng.choice([12, 16]), min_squad_at_lock=rng.choice([9, 11]))
     return squad, market, budget, days, limits
 

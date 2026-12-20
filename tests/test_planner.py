@@ -90,3 +90,44 @@ def test_a_second_goalkeeper_does_not_count_towards_the_eleven():
     falling = [*two_keepers[:-2], H("dip", 10 * M, -0.20), two_keepers[-1]]
     near = plan_trades(falling, [], budget=0, days_to_lock=0.5)
     assert near.actions == []  # selling would leave 10 on the pitch although 11 stay in the squad
+
+
+def thin(n_field=8):
+    """A goalkeeper plus n field players: a gap to fill."""
+    return squad(n_field + 1)
+
+
+def test_filling_phase_bids_for_gap_players_even_without_a_gain():
+    market = [O("falling", 4 * M, -0.05, pos=3), O("late", 4 * M, 0.10, pos=3)]
+    market[1] = Offer("late", "late", 3, 4 * M, int(4 * M * 1.02), 0.10, 50, before_lock=False)
+    far = plan_trades(thin(9), market, budget=20 * M, days_to_lock=20)
+    assert "falling" not in [a.player_id for a in far.actions]  # free phase: gain only
+    near = plan_trades(thin(9), market, budget=20 * M, days_to_lock=3)
+    assert "falling" in [a.player_id for a in near.actions]  # 10 can play: fill the 11th
+    assert "filling" in near.note
+
+
+def test_filling_phase_never_sells_below_what_can_play():
+    s = squad(10, extra=[H("dip", 10 * M, -0.20)])  # exactly 11
+    plan = plan_trades(s, [], budget=0, days_to_lock=3)
+    assert plan.actions == []
+
+
+def test_offers_ending_after_the_lock_do_not_fill_the_gap():
+    late = Offer("late", "late", 3, 2 * M, int(2 * M * 1.02), -0.01, 50, before_lock=False)
+    plan = plan_trades(thin(9), [late], budget=20 * M, days_to_lock=3)
+    assert plan.actions == [] and not plan.feasible
+
+
+def test_in_the_last_days_the_budget_beats_the_full_team():
+    s = squad(11)  # exactly eleven, and money is missing
+    plan = plan_trades(s, [], budget=-5 * M, days_to_lock=1)
+    assert plan.budget_after >= 0 and plan.squad_after == 10
+    earlier = plan_trades(s, [], budget=-5 * M, days_to_lock=3)
+    assert earlier.squad_after == 11  # still time: keep the team, fill and repair first
+
+
+def test_reserves_money_for_the_gap_before_chasing_gains():
+    market = [O("gain", 10 * M, 0.20, pos=3), O("filler", 9 * M, -0.01, pos=3)]
+    plan = plan_trades(thin(9), market, budget=10 * M, days_to_lock=3)
+    assert [a.player_id for a in plan.actions] == ["filler"]

@@ -19,7 +19,10 @@ struct Offer {
   double pred3;
   double points;
   std::string name;
+  bool before_lock = true;  // a win counts for the next lock
 };
+
+enum class Phase { kFree = 0, kFill = 1, kStrict = 2 };
 
 struct Limits {
   int min_squad_at_lock;
@@ -31,6 +34,8 @@ struct Limits {
   double replacement_cost_share;
   int max_sell_candidates;
   int max_buy_candidates;
+  int max_fill_per_position = 3;
+  int max_all_buy_candidates = 9;
 };
 
 struct Search {
@@ -42,7 +47,7 @@ struct Search {
 // Tries every combination of the pre-filtered sales and bids (a knapsack problem with side
 // conditions) and returns the best. See docs/trading.md for the rules.
 Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>& market, double cash,
-                     bool hard, bool points_count, const Limits& limits,
+                     Phase phase, bool points_count, const Limits& limits,
                      const std::vector<std::string>& formations);
 
 }  // namespace kb

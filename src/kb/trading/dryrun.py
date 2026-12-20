@@ -3,6 +3,7 @@ to Kickbase."""
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from kb.pipeline.evaluate import bid_premiums
 from kb.pipeline.forecast import (
+    BID_ROUND,
     Candidate,
     bid_buffer,
     latest_mv_forecasts,
@@ -116,28 +118,34 @@ def build_plan(
                 or ls.expires_at <= now
             ):
                 continue
-            if 1 in f and 3 in f and f[3] > 0 and f[1] > 0:
+            if 1 in f and 3 in f:  # falling ones too: they may be needed to fill a gap
                 listings.append(
                     (Candidate(p.id, name(p), ls.price, f[1], f[3], p.status, {}), ls, p)
                 )
+    lock = next_lock(s, now)
     offers = []
     for c, ls, p in listings:
         planned = plan_bids([c], budget=None, buffer=buffer)
-        if planned:
-            offers.append(
-                Offer(
-                    p.id,
-                    c.name,
-                    p.position,
-                    ls.price,
-                    planned[0].bid,
-                    c.pred3,
-                    pts(p),
-                    ls.expires_at.isoformat(),
-                )
+        # without an expected gain (only of interest to fill a gap): asking price plus the buffer
+        bid = (
+            planned[0].bid
+            if planned
+            else math.ceil(ls.price * (1 + buffer) / BID_ROUND) * BID_ROUND
+        )
+        offers.append(
+            Offer(
+                p.id,
+                c.name,
+                p.position,
+                ls.price,
+                bid,
+                c.pred3,
+                pts(p),
+                ls.expires_at.isoformat(),
+                before_lock=lock is None or ls.expires_at < lock,
             )
+        )
 
-    lock = next_lock(s, now)
     days = None if lock is None else (lock - now).total_seconds() / 86400
     plan = plan_trades(
         squad,

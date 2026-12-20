@@ -21,6 +21,8 @@ from kb.pipeline.lineup import FORMATIONS, LineupPlayer, best_lineup
 
 MAX_SELL_CANDIDATES = 12
 MAX_BUY_CANDIDATES = 8
+MAX_FILL_PER_POSITION = 3
+MAX_ALL_BUY_CANDIDATES = 9  # every extra candidate doubles the search
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,9 @@ class Limits:
         0.33  # assumption: overdraft cap as share of squad value, not documented
     )
     min_gain_per_action: int = 100_000  # an action must be worth it, this avoids churn
-    hard_window_days: float = 1.0  # within this time before the lock the lock rules apply strictly
+    # Phases before the next lock (a normal week: Fri-Mon free, Tue-Wed filling, Thu-Fri strict)
+    fill_window_days: float = 4.0  # from here on filling the team comes first
+    strict_window_days: float = 2.0  # from here on the budget rule beats everything
     points_window_days: float = 4.0  # lineup points count only when the lock is this close
     value_per_point: int = 10_000  # assumption: money equivalent of one expected point
     bid_win_probability: float = 0.8  # share of past winning prices covered by the buffer
@@ -59,6 +63,7 @@ class Offer:
     pred3: float
     points: float
     expires_at: str | None = None
+    before_lock: bool = True  # the offer ends before the next lock, so a win counts for it
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,10 @@ def _buy_gain(o: Offer, p_win: float) -> float:
     return p_win * (o.price * (1 + o.pred3) - o.bid)
 
 
+def _as_holding(o: Offer) -> Holding:
+    return Holding(o.player_id, o.name, o.position, o.price, o.pred3, o.points)
+
+
 def fieldable(holdings: list[Holding]) -> int:
     """How many of these players can be on the pitch at once (e.g. only one of two goalkeepers)."""
     if not holdings:
@@ -95,6 +104,35 @@ def fieldable(holdings: list[Holding]) -> int:
     return len(
         best_lineup([LineupPlayer(h.player_id, h.name, h.position, 1.0) for h in holdings]).players
     )
+
+
+FREE, FILL, STRICT = 0, 1, 2
+PHASE_TEXT = {
+    FREE: "free trading, debt allowed if repairable",
+    FILL: "filling the team for the matchday",
+    STRICT: "last days: budget and team must be ready",
+}
+
+
+def phase_of(days_to_lock: float | None, limits: Limits) -> int:
+    if days_to_lock is None or days_to_lock > limits.fill_window_days:
+        return FREE
+    return FILL if days_to_lock > limits.strict_window_days else STRICT
+
+
+def _fill_candidates(squad: list[Holding], market: list[Offer], limits: Limits) -> list[Offer]:
+    """Offers that could fill a gap in time, best points per money first, a few per position."""
+    if fieldable(squad) >= limits.min_squad_at_lock and any(h.position == 1 for h in squad):
+        return []
+    out: list[Offer] = []
+    for position in (1, 2, 3, 4):
+        ranked = sorted(
+            (o for o in market if o.before_lock and o.position == position),
+            key=lambda o: (o.points + 1) / o.bid,
+            reverse=True,
+        )
+        out += ranked[:MAX_FILL_PER_POSITION]
+    return sorted(out, key=lambda o: (o.points + 1) / o.bid, reverse=True)
 
 
 def _lineup_total(holdings: list[Holding], extra: list[Offer], weight: float) -> float:
@@ -107,16 +145,18 @@ def _search_kernel(
     squad: list[Holding],
     market: list[Offer],
     cash: int,
-    hard: bool,
+    phase: int,
     points_count: bool,
     limits: Limits,
 ) -> tuple[list[int], list[int], bool]:
     """The same search in C++ (kernel/src/planner.cpp)."""
     return core.kernel().search_trades(
         squad=[(h.position, h.value, h.pred3, h.points, h.name) for h in squad],
-        market=[(o.position, o.price, o.bid, o.pred3, o.points, o.name) for o in market],
+        market=[
+            (o.position, o.price, o.bid, o.pred3, o.points, o.name, o.before_lock) for o in market
+        ],
         cash=cash,
-        hard=hard,
+        phase=phase,
         points_count=points_count,
         min_squad_at_lock=limits.min_squad_at_lock,
         max_squad=limits.max_squad,
@@ -127,6 +167,8 @@ def _search_kernel(
         replacement_cost_share=limits.replacement_cost_share,
         max_sell_candidates=MAX_SELL_CANDIDATES,
         max_buy_candidates=MAX_BUY_CANDIDATES,
+        max_fill_per_position=MAX_FILL_PER_POSITION,
+        max_all_buy_candidates=MAX_ALL_BUY_CANDIDATES,
         formations=FORMATIONS,
     )
 
@@ -135,7 +177,7 @@ def _search_python(
     squad: list[Holding],
     market: list[Offer],
     cash: int,
-    hard: bool,
+    phase: int,
     points_count: bool,
     limits: Limits,
 ) -> tuple[list[int], list[int], bool]:
@@ -157,7 +199,12 @@ def _search_python(
         key=lambda o: _buy_gain(o, limits.bid_win_probability),
         reverse=True,
     )[:MAX_BUY_CANDIDATES]
+    if phase != FREE:  # gaps come first: add offers that fill them, even without a gain
+        fill = _fill_candidates(squad, market, limits)
+        buys = fill + [o for o in buys if o not in fill]
+        buys = buys[:MAX_ALL_BUY_CANDIDATES]
 
+    on_pitch_now = fieldable(squad)
     now_points = _lineup_total(squad, [], 0) if points_count else 0.0
     best_key: tuple | None = None
     best: tuple = ((), ())
@@ -177,12 +224,20 @@ def _search_python(
                     continue
                 after = cash + proceeds - sum(o.bid for o in bought)
                 debt = max(0, -after)
-                if hard:
-                    violation = debt + max(0, limits.min_squad_at_lock - on_pitch) * 10**9
-                    violation += 10**9 * (not any(h.position == 1 for h in keep_list))
-                else:
+                if phase == FREE:
                     allowed = min(recoverable, limits.max_debt_share * squad_value)
                     violation = max(0, debt - allowed)
+                else:
+                    arriving = [_as_holding(o) for o in bought if o.before_lock]
+                    filled = fieldable(keep_list + arriving)
+                    missing = max(0, limits.min_squad_at_lock - filled)
+                    missing += not any(h.position == 1 for h in keep_list + arriving)
+                    violation = debt + missing * 10**9
+                    if phase == STRICT:  # a negative budget costs the whole matchday
+                        violation += (debt > 0) * 10**15
+                    else:  # never sell below what can play now while there is a gap to fill
+                        floor = min(limits.min_squad_at_lock, on_pitch_now)
+                        violation += (on_pitch < floor) * 10**12
                 score = sell_score + sum(_buy_gain(o, limits.bid_win_probability) for o in bought)
                 score -= limits.min_gain_per_action * (n_s + len(bought))
                 score -= replacement * max(0, limits.min_squad_at_lock - on_pitch - len(bought))
@@ -214,11 +269,11 @@ def plan_trades(
     limits: Limits = Limits(),
 ) -> Plan:
     """Best combination of sales and bids. `reserved` is money tied up in bids already open."""
-    hard = days_to_lock is not None and days_to_lock <= limits.hard_window_days
+    phase = phase_of(days_to_lock, limits)
     points_count = days_to_lock is not None and days_to_lock <= limits.points_window_days
     cash = budget - reserved
     search = _search_python if core.kernel() is None else _search_kernel
-    sold_idx, bought_idx, feasible = search(squad, market, cash, hard, points_count, limits)
+    sold_idx, bought_idx, feasible = search(squad, market, cash, phase, points_count, limits)
     sold = [squad[i] for i in sold_idx]
     bought = [market[i] for i in bought_idx]
     actions = [
@@ -249,7 +304,7 @@ def plan_trades(
         if days_to_lock is None
         else f"next kickoff in {days_to_lock:.1f} days"
     )
-    mode = "lock rules apply" if hard else "debt allowed if repairable"
+    mode = PHASE_TEXT[phase]
     note = f"{when}, {mode}" + (
         "" if feasible else "; the lock rules cannot be met with this squad"
     )

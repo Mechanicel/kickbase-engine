@@ -32,7 +32,8 @@ TEST_CASE("planner sells a falling player and nothing else") {
   for (int i = 0; i < 11; ++i) squad.push_back({positions[i], 1e7, 0.02, 50, "p"});
   squad.back().pred3 = -0.2;
   const kb::Limits limits{11, 16, 0.33, 1e5, 1e4, 0.8, 0.03, 12, 8};
-  const auto result = kb::search_trades(squad, {}, 0.0, false, false, limits, kFormations);
+  const auto result =
+      kb::search_trades(squad, {}, 0.0, kb::Phase::kFree, false, limits, kFormations);
   REQUIRE(result.sells == std::vector<int>{11});
   REQUIRE(result.buys.empty());
   REQUIRE(result.feasible);

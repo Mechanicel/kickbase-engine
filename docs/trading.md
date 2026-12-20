@@ -10,14 +10,20 @@ combination is tried, so the result is exact. Score = loss avoided by sales + ex
 (x probability that the bid wins) + lineup points (only within 4 days of the matchday) - 100k per action - cost
 of buying again if the squad drops below 11.
 
-## Rules it follows
+## Rules it follows (phases before the next lock)
 
-- **Lock = first kickoff of the next matchday** (the market response field `dt` matches it). Within one day of the
-  lock: budget >= 0, at least 11 players, at least one goalkeeper.
-- Further away: the budget may be negative as long as it can be repaired by selling surplus players, and not more
-  than a third of the squad value.
-- Budget assumes all bids win, squad size assumes none does.
+**Lock = first kickoff of the next matchday.** The lineup is frozen then for the whole matchday; a negative budget at
+that moment means no points (Kickbase help, "Konto im Minus zum Anpfiff").
 
+| Time to the lock | What the planner does |
+|---|---|
+| more than 4 days (a normal week: Fri-Mon; the whole winter break) | trades for gain. Fewer than 11 is fine. Debt only if surplus players (beyond 11) can repay it, at most a third of the squad value |
+| 4 to 2 days (Tue, Wed) | filling the team comes first: bids on players for the missing positions, also without a gain, only offers that end before the lock; never sells below what can play now; budget >= 0 after all bids |
+| last 2 days | budget >= 0 beats everything (selling below 11 is allowed for that), then fill the team |
+
+- "Can play" counts positions (two goalkeepers are one player on the pitch). Budget assumes all bids win; a gap
+  counts as filled only by offers that end before the lock.
+- No guarantee: if the market has nobody suitable, money is short or a bid loses, a slot stays empty.
 - Maximum squad size: 16 (confirmed by the owner).
 
 ## Assumptions that are not confirmed

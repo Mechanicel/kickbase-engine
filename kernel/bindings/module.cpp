@@ -38,34 +38,37 @@ PYBIND11_MODULE(_kbcore, m) {
   m.def(
       "search_trades",
       [](const std::vector<std::tuple<int, double, double, double, std::string>>& squad,
-         const std::vector<std::tuple<int, double, double, double, double, std::string>>& market,
-         double cash, bool hard, bool points_count, int min_squad_at_lock, int max_squad,
+         const std::vector<std::tuple<int, double, double, double, double, std::string, bool>>& market,
+         double cash, int phase, bool points_count, int min_squad_at_lock, int max_squad,
          double max_debt_share, double min_gain_per_action, double value_per_point,
          double bid_win_probability, double replacement_cost_share, int max_sell_candidates,
-         int max_buy_candidates, const std::vector<std::string>& formations) {
+         int max_buy_candidates, int max_fill_per_position, int max_all_buy_candidates,
+         const std::vector<std::string>& formations) {
         std::vector<kb::Holding> holdings;
         for (const auto& [position, value, pred3, points, name] : squad) {
           holdings.push_back({position, value, pred3, points, name});
         }
         std::vector<kb::Offer> offers;
-        for (const auto& [position, price, bid, pred3, points, name] : market) {
-          offers.push_back({position, price, bid, pred3, points, name});
+        for (const auto& [position, price, bid, pred3, points, name, before_lock] : market) {
+          offers.push_back({position, price, bid, pred3, points, name, before_lock});
         }
         const kb::Limits limits{min_squad_at_lock,      max_squad,
                                 max_debt_share,         min_gain_per_action,
                                 value_per_point,        bid_win_probability,
                                 replacement_cost_share, max_sell_candidates,
-                                max_buy_candidates};
+                                max_buy_candidates,     max_fill_per_position,
+                                max_all_buy_candidates};
         kb::Search result;
         {
           py::gil_scoped_release release;
-          result = kb::search_trades(holdings, offers, cash, hard, points_count, limits, formations);
+          result = kb::search_trades(holdings, offers, cash, static_cast<kb::Phase>(phase), points_count, limits, formations);
         }
         return std::make_tuple(result.sells, result.buys, result.feasible);
       },
-      py::arg("squad"), py::arg("market"), py::arg("cash"), py::arg("hard"), py::arg("points_count"),
+      py::arg("squad"), py::arg("market"), py::arg("cash"), py::arg("phase"), py::arg("points_count"),
       py::arg("min_squad_at_lock"), py::arg("max_squad"), py::arg("max_debt_share"),
       py::arg("min_gain_per_action"), py::arg("value_per_point"), py::arg("bid_win_probability"),
-      py::arg("replacement_cost_share"), py::arg("max_sell_candidates"), py::arg("max_buy_candidates"),
+      py::arg("replacement_cost_share"), py::arg("max_sell_candidates"), py::arg("max_buy_candidates"), py::arg("max_fill_per_position"),
+      py::arg("max_all_buy_candidates"),
       py::arg("formations"));
 }

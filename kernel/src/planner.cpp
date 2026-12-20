@@ -37,7 +37,7 @@ double lineup_total(const std::vector<LineupPlayer>& players, const std::vector<
 }  // namespace
 
 Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>& market, double cash,
-                     bool hard, bool points_count, const Limits& limits,
+                     Phase phase, bool points_count, const Limits& limits,
                      const std::vector<std::string>& formations) {
   const auto sell_gain = [](const Holding& h) { return -h.value * h.pred3; };
   const auto buy_gain = [&](const Offer& o) {
@@ -65,6 +65,42 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
   std::stable_sort(buys.begin(), buys.end(),
                    [&](int a, int b) { return buy_gain(market[a]) > buy_gain(market[b]); });
   if (static_cast<int>(buys.size()) > limits.max_buy_candidates) buys.resize(limits.max_buy_candidates);
+
+  const auto pitch_count = [&](const std::vector<LineupPlayer>& players) {
+    return players.empty() ? 0 : static_cast<int>(best_lineup(players, formations).players.size());
+  };
+  std::vector<LineupPlayer> now_all;
+  bool keeper_now = false;
+  for (const auto& h : squad) {
+    now_all.push_back({h.position, 1.0, false, h.name});
+    keeper_now = keeper_now || h.position == 1;
+  }
+  const int on_pitch_now = pitch_count(now_all);
+
+  // gaps come first: add offers that fill them in time, even without a gain
+  if (phase != Phase::kFree && (on_pitch_now < limits.min_squad_at_lock || !keeper_now)) {
+    const auto worth = [&](int i) { return (market[i].points + 1) / market[i].bid; };
+    const auto by_worth = [&](int a, int b) { return worth(a) > worth(b); };
+    std::vector<int> fill;
+    for (int position = 1; position <= 4; ++position) {
+      std::vector<int> ranked;
+      for (std::size_t i = 0; i < market.size(); ++i) {
+        if (market[i].before_lock && market[i].position == position) ranked.push_back(static_cast<int>(i));
+      }
+      std::stable_sort(ranked.begin(), ranked.end(), by_worth);
+      const int take = std::min(limits.max_fill_per_position, static_cast<int>(ranked.size()));
+      fill.insert(fill.end(), ranked.begin(), ranked.begin() + take);
+    }
+    std::stable_sort(fill.begin(), fill.end(), by_worth);
+    for (int i : buys) {
+      if (std::find(fill.begin(), fill.end(), i) == fill.end()) fill.push_back(i);
+    }
+    if (static_cast<int>(fill.size()) > limits.max_all_buy_candidates) fill.resize(limits.max_all_buy_candidates);
+    buys = std::move(fill);
+  } else if (phase != Phase::kFree &&
+             static_cast<int>(buys.size()) > limits.max_all_buy_candidates) {
+    buys.resize(limits.max_all_buy_candidates);
+  }
 
   const auto as_player = [](const Holding& h, double expected) {
     return LineupPlayer{h.position, expected, false, h.name};
@@ -121,12 +157,26 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
       }
       const double debt = std::max(0.0, -(cash + proceeds - bids));
       double violation = 0.0;
-      if (hard) {
-        violation = debt + std::max(0, limits.min_squad_at_lock - on_pitch) * 1e9;
-        violation += has_keeper ? 0.0 : 1e9;
-      } else {
+      if (phase == Phase::kFree) {
         const double allowed = std::min(recoverable, limits.max_debt_share * squad_value);
         violation = std::max(0.0, debt - allowed);
+      } else {
+        std::vector<LineupPlayer> arriving = everybody;
+        bool keeper = has_keeper;
+        for (int k : buy_pick) {
+          const Offer& o = market[buys[k]];
+          if (!o.before_lock) continue;
+          arriving.push_back({o.position, 1.0, false, o.name});
+          keeper = keeper || o.position == 1;
+        }
+        int missing = std::max(0, limits.min_squad_at_lock - pitch_count(arriving));
+        missing += keeper ? 0 : 1;
+        violation = debt + missing * 1e9;
+        if (phase == Phase::kStrict) {  // a negative budget costs the whole matchday
+          violation += debt > 0 ? 1e15 : 0.0;
+        } else {  // never sell below what can play now while there is a gap to fill
+          violation += on_pitch < std::min(limits.min_squad_at_lock, on_pitch_now) ? 1e12 : 0.0;
+        }
       }
       double score = sell_score.value() + gains.value();
       score -= limits.min_gain_per_action * (n_sold + n_bought);
