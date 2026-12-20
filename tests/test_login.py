@@ -730,3 +730,21 @@ def test_a_suggestion_that_disappears_from_the_plan_is_never_sent(env):
         run_dry_run(s)
     with factory() as s:
         assert s.scalar(select(models.TradeAction)).status == "planned"
+
+
+def test_a_skipped_action_is_planned_again_but_a_sent_or_failed_one_is_not(env):
+    from kb.trading.dryrun import run_dry_run
+
+    factory, _ = _live_setup(env)
+    for before, after in (
+        ("skipped", "planned"),
+        ("done", "done"),
+        ("failed", "failed"),
+        ("unknown", "unknown"),
+    ):
+        with factory.begin() as s:
+            s.query(models.TradeAction).update({"status": before})
+        with factory.begin() as s:
+            run_dry_run(s)
+        with factory() as s:
+            assert s.scalar(select(models.TradeAction)).status == after, before

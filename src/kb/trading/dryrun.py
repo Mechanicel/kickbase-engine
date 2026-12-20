@@ -213,7 +213,8 @@ def run_dry_run(
                     m.TradeAction.player_id == a.player_id,
                 )
             )
-            # a still-planned row is brought up to date; rows that were sent are never changed
+            # Rows that were not sent (planned, dropped, skipped) are brought up to date and can be
+            # sent later, e.g. once a sale has raised the money. Sent, failed or unclear rows never change.
             s.execute(
                 stmt.on_conflict_do_update(
                     index_elements=["manager_id", "day", "kind", "player_id"],
@@ -221,7 +222,7 @@ def run_dry_run(
                         c: stmt.excluded[c]
                         for c in ("amount", "expected_gain", "details", "status")
                     },
-                    where=m.TradeAction.status.in_(["planned", "dropped"]),
+                    where=m.TradeAction.status.in_(["planned", "dropped", "skipped"]),
                 )
             )
             added += existed is None
