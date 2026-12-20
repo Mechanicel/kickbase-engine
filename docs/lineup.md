@@ -14,7 +14,7 @@ and the eleven players with the most expected points, next to the lineup the man
   Injured players (status other than 0) and players without a game count as 0. Points can be negative.
 - Because points add up and positions are filled independently, the best lineup per formation is the top
   players per position; the best formation is the one with the highest sum. Plain sorting is enough
-  (no integer programming, no C++ kernel needed for squads of 14 players).
+  (no integer programming). The computation runs in the C++ kernel.
 - A formation that the squad can fill completely always wins over one with empty slots; a player with
   negative expected points is then still fielded. Only if the squad is too small (some managers have 9 to
   10 players), slots stay empty.

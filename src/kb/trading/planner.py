@@ -16,7 +16,8 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass, field
 
-from kb.pipeline.lineup import LineupPlayer, best_lineup
+from kb import core
+from kb.pipeline.lineup import FORMATIONS, LineupPlayer, best_lineup
 
 MAX_SELL_CANDIDATES = 12
 MAX_BUY_CANDIDATES = 8
@@ -102,19 +103,43 @@ def _lineup_total(holdings: list[Holding], extra: list[Offer], weight: float) ->
     return best_lineup(squad).total if squad else 0.0
 
 
-def plan_trades(
+def _search_kernel(
     squad: list[Holding],
     market: list[Offer],
-    *,
-    budget: int,
-    reserved: int = 0,
-    days_to_lock: float | None,
-    limits: Limits = Limits(),
-) -> Plan:
-    """Best combination of sales and bids. `reserved` is money tied up in bids already open."""
-    hard = days_to_lock is not None and days_to_lock <= limits.hard_window_days
-    points_count = days_to_lock is not None and days_to_lock <= limits.points_window_days
-    cash = budget - reserved
+    cash: int,
+    hard: bool,
+    points_count: bool,
+    limits: Limits,
+) -> tuple[list[int], list[int], bool]:
+    """The same search in C++ (kernel/src/planner.cpp)."""
+    return core.kernel().search_trades(
+        squad=[(h.position, h.value, h.pred3, h.points, h.name) for h in squad],
+        market=[(o.position, o.price, o.bid, o.pred3, o.points, o.name) for o in market],
+        cash=cash,
+        hard=hard,
+        points_count=points_count,
+        min_squad_at_lock=limits.min_squad_at_lock,
+        max_squad=limits.max_squad,
+        max_debt_share=limits.max_debt_share,
+        min_gain_per_action=limits.min_gain_per_action,
+        value_per_point=limits.value_per_point,
+        bid_win_probability=limits.bid_win_probability,
+        replacement_cost_share=limits.replacement_cost_share,
+        max_sell_candidates=MAX_SELL_CANDIDATES,
+        max_buy_candidates=MAX_BUY_CANDIDATES,
+        formations=FORMATIONS,
+    )
+
+
+def _search_python(
+    squad: list[Holding],
+    market: list[Offer],
+    cash: int,
+    hard: bool,
+    points_count: bool,
+    limits: Limits,
+) -> tuple[list[int], list[int], bool]:
+    """Reference implementation: indices of the players to sell and to bid on, and feasibility."""
     squad_value = sum(h.value for h in squad)
     replacement = limits.replacement_cost_share * squad_value / len(squad) if squad else 0.0
 
@@ -172,6 +197,29 @@ def plan_trades(
                     best_key, best = key, (sold, bought)
 
     sold, bought = best
+    index_s = {id(h): i for i, h in enumerate(squad)}
+    index_b = {id(o): i for i, o in enumerate(market)}
+    feasible = best_key is not None and best_key[0] == 0
+    return [index_s[id(h)] for h in sold], [index_b[id(o)] for o in bought], feasible
+
+
+def plan_trades(
+    squad: list[Holding],
+    market: list[Offer],
+    *,
+    budget: int,
+    reserved: int = 0,
+    days_to_lock: float | None,
+    limits: Limits = Limits(),
+) -> Plan:
+    """Best combination of sales and bids. `reserved` is money tied up in bids already open."""
+    hard = days_to_lock is not None and days_to_lock <= limits.hard_window_days
+    points_count = days_to_lock is not None and days_to_lock <= limits.points_window_days
+    cash = budget - reserved
+    search = _search_python if core.kernel() is None else _search_kernel
+    sold_idx, bought_idx, feasible = search(squad, market, cash, hard, points_count, limits)
+    sold = [squad[i] for i in sold_idx]
+    bought = [market[i] for i in bought_idx]
     actions = [
         Action(
             "sell",
@@ -195,7 +243,6 @@ def plan_trades(
         for o in bought
     ]
     budget_after = cash + sum(h.value for h in sold) - sum(o.bid for o in bought)
-    feasible = best_key is not None and best_key[0] == 0
     when = (
         "no matchday in sight"
         if days_to_lock is None

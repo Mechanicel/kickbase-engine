@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
+from kb import core
+
 # Allowed formations (defenders-midfielders-forwards, plus one goalkeeper). Not documented by Kickbase;
 # 4-4-2, 3-5-2 and 5-4-1 were seen in this league, the rest is the classic Kickbase list (assumption).
 FORMATIONS = ["3-4-3", "3-5-2", "4-3-3", "4-4-2", "4-5-1", "5-3-2", "5-4-1"]
@@ -52,6 +54,10 @@ def best_lineup(squad: list[LineupPlayer], formations: list[str] | None = None) 
 
     Ties are decided in favour of players who are already in the lineup and of the current formation,
     so the suggestion does not change for no reason."""
+    if (k := core.kernel()) is not None:
+        rows = [(p.position, p.expected, p.current_slot is not None, p.name) for p in squad]
+        formation, chosen, total = k.best_lineup(rows, formations or FORMATIONS)
+        return Lineup(formation, [squad[i] for i in chosen], total)
     cur = formation_of([p for p in squad if p.current_slot is not None])
 
     def ranked(pos: int) -> list[LineupPlayer]:

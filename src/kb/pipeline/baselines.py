@@ -9,6 +9,8 @@ import itertools
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from kb import core
+
 MODEL_MV = "baseline-momentum-v2"  # last day's change carried forward, damped by 0.85/day
 MV_WINDOW = 1  # beats the 3-day mean in season and off-season (365-day backtest)
 MV_DECAY = 0.85  # v1 used 0.95; with a full year of data 0.85 is slightly better at 3 days
@@ -28,6 +30,8 @@ def momentum_forecast(
     The recent trend (mean of the last `window` daily changes) is carried forward; each further day
     is damped by `decay` (1.0 = constant rate). Returns 0.0 if there is no history.
     """
+    if (k := core.kernel()) is not None:
+        return k.momentum_forecast(list(returns), horizon, window, decay)
     if not returns:
         return 0.0
     recent = returns[-window:]
@@ -37,6 +41,8 @@ def momentum_forecast(
 
 def trend_streak(returns: Sequence[float]) -> int:
     """Signed length of the current same-direction streak (+5 = 5 rising days, -3 = 3 falling)."""
+    if (k := core.kernel()) is not None:
+        return k.trend_streak(list(returns))
     if not returns or returns[-1] == 0:
         return 0
     sign = returns[-1] > 0
@@ -57,6 +63,8 @@ class Game:
 
 def points_stats(past_games: Sequence[Game], *, n: int = 5) -> tuple[float, float]:
     """(mean points over the games played among the last `n`, share of the last `n` games played)."""
+    if (k := core.kernel()) is not None:
+        return tuple(k.points_stats([g.points for g in past_games], n))
     last = list(past_games)[-n:]
     played = [g.points for g in last if g.points is not None]
     if not last or not played:

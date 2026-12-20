@@ -1,11 +1,23 @@
-"""Access to the C++ kernel (kb._kbcore). Raises a clear error if it was not built."""
+"""Access to the C++ kernel (`_kbcore`).
+
+The computations run in C++ wherever the module is built (Docker image, CI). The Python versions
+stay as the reference: they are used where there is no compiler (local development) and the parity
+tests compare both. `KB_KERNEL=python` forces the Python version.
+"""
 
 from __future__ import annotations
 
+import os
+
 try:
-    from kb import _kbcore
-except ImportError:  # kernel not built (e.g. local dev with PYTHONPATH=src)
+    import _kbcore
+except ImportError:  # kernel not built
     _kbcore = None
+
+
+def kernel():
+    """The kernel module, or None if the Python implementation is to be used."""
+    return None if os.environ.get("KB_KERNEL") == "python" else _kbcore
 
 
 def kernel_version() -> str:

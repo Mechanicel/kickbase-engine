@@ -1,0 +1,166 @@
+#include "kb/planner.hpp"
+
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <numeric>
+
+#include "kb/lineup.hpp"
+#include "kb/sum.hpp"
+
+namespace kb {
+namespace {
+
+// All index combinations of {0..n-1}, by size and then lexicographically (as itertools does).
+std::vector<std::vector<int>> combinations(int n) {
+  std::vector<std::vector<int>> out;
+  for (int size = 0; size <= n; ++size) {
+    std::vector<int> pick(size);
+    std::iota(pick.begin(), pick.end(), 0);
+    while (true) {
+      out.push_back(pick);
+      int i = size - 1;
+      while (i >= 0 && pick[i] == n - size + i) --i;
+      if (i < 0) break;
+      ++pick[i];
+      for (int j = i + 1; j < size; ++j) pick[j] = pick[j - 1] + 1;
+    }
+  }
+  return out;
+}
+
+double lineup_total(const std::vector<LineupPlayer>& players, const std::vector<std::string>& formations) {
+  return players.empty() ? 0.0 : best_lineup(players, formations).total;
+}
+
+}  // namespace
+
+Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>& market, double cash,
+                     bool hard, bool points_count, const Limits& limits,
+                     const std::vector<std::string>& formations) {
+  const auto sell_gain = [](const Holding& h) { return -h.value * h.pred3; };
+  const auto buy_gain = [&](const Offer& o) {
+    return limits.bid_win_probability * (o.price * (1 + o.pred3) - o.bid);
+  };
+
+  double squad_value = 0.0;
+  for (const auto& h : squad) squad_value += h.value;
+  const double replacement =
+      squad.empty() ? 0.0 : limits.replacement_cost_share * squad_value / static_cast<double>(squad.size());
+
+  // candidates: players forecast to fall; if money is missing, also the others (least harmful first)
+  std::vector<int> sells(squad.size());
+  std::iota(sells.begin(), sells.end(), 0);
+  std::stable_sort(sells.begin(), sells.end(), [&](int a, int b) { return squad[a].pred3 < squad[b].pred3; });
+  if (cash >= 0) {
+    std::erase_if(sells, [&](int i) { return !(sell_gain(squad[i]) > 0); });
+  }
+  if (static_cast<int>(sells.size()) > limits.max_sell_candidates) sells.resize(limits.max_sell_candidates);
+
+  std::vector<int> buys;
+  for (std::size_t i = 0; i < market.size(); ++i) {
+    if (buy_gain(market[i]) > limits.min_gain_per_action) buys.push_back(static_cast<int>(i));
+  }
+  std::stable_sort(buys.begin(), buys.end(),
+                   [&](int a, int b) { return buy_gain(market[a]) > buy_gain(market[b]); });
+  if (static_cast<int>(buys.size()) > limits.max_buy_candidates) buys.resize(limits.max_buy_candidates);
+
+  const auto as_player = [](const Holding& h, double expected) {
+    return LineupPlayer{h.position, expected, false, h.name};
+  };
+  double now_points = 0.0;
+  if (points_count) {
+    std::vector<LineupPlayer> players;
+    for (const auto& h : squad) players.push_back(as_player(h, h.points));
+    now_points = lineup_total(players, formations);
+  }
+
+  const auto buy_sets = combinations(static_cast<int>(buys.size()));
+  bool found = false;
+  double best_violation = 0.0;
+  double best_score = 0.0;
+  int best_actions = 0;
+  Search best;
+
+  for (const auto& sell_pick : combinations(static_cast<int>(sells.size()))) {
+    const int n_sold = static_cast<int>(sell_pick.size());
+    std::vector<char> sold(squad.size(), 0);
+    double proceeds = 0.0;
+    Sum sell_score;
+    for (int k : sell_pick) {
+      sold[sells[k]] = 1;
+      proceeds += squad[sells[k]].value;
+      sell_score.add(sell_gain(squad[sells[k]]));
+    }
+    const int kept = static_cast<int>(squad.size()) - n_sold;
+    std::vector<double> values;
+    std::vector<LineupPlayer> everybody;  // for "how many can be on the pitch"
+    bool has_keeper = false;
+    for (std::size_t i = 0; i < squad.size(); ++i) {
+      if (sold[i]) continue;
+      values.push_back(squad[i].value);
+      everybody.push_back(as_player(squad[i], 1.0));
+      has_keeper = has_keeper || squad[i].position == 1;
+    }
+    const int on_pitch =
+        everybody.empty() ? 0 : static_cast<int>(best_lineup(everybody, formations).players.size());
+    std::sort(values.begin(), values.end(), std::greater<>());
+    double recoverable = 0.0;
+    const int surplus = std::max(0, kept - limits.min_squad_at_lock);
+    for (int i = 0; i < surplus && i < static_cast<int>(values.size()); ++i) recoverable += values[i];
+
+    for (const auto& buy_pick : buy_sets) {
+      const int n_bought = static_cast<int>(buy_pick.size());
+      if (kept + n_bought > limits.max_squad) continue;
+      double bids = 0.0;
+      Sum gains;
+      for (int k : buy_pick) {
+        bids += market[buys[k]].bid;
+        gains.add(buy_gain(market[buys[k]]));
+      }
+      const double debt = std::max(0.0, -(cash + proceeds - bids));
+      double violation = 0.0;
+      if (hard) {
+        violation = debt + std::max(0, limits.min_squad_at_lock - on_pitch) * 1e9;
+        violation += has_keeper ? 0.0 : 1e9;
+      } else {
+        const double allowed = std::min(recoverable, limits.max_debt_share * squad_value);
+        violation = std::max(0.0, debt - allowed);
+      }
+      double score = sell_score.value() + gains.value();
+      score -= limits.min_gain_per_action * (n_sold + n_bought);
+      score -= replacement * std::max(0, limits.min_squad_at_lock - on_pitch - n_bought);
+      if (points_count) {
+        std::vector<LineupPlayer> players;
+        for (std::size_t i = 0; i < squad.size(); ++i) {
+          if (!sold[i]) players.push_back(as_player(squad[i], squad[i].points));
+        }
+        for (int k : buy_pick) {
+          const Offer& o = market[buys[k]];
+          players.push_back({o.position, o.points * limits.bid_win_probability, false, o.name});
+        }
+        score += limits.value_per_point * (lineup_total(players, formations) - now_points);
+      }
+      const int actions = n_sold + n_bought;
+      // order: least violation, then highest score, then fewest actions
+      const bool better =
+          !found || violation < best_violation ||
+          (violation == best_violation &&
+           (score > best_score || (score == best_score && actions < best_actions)));
+      if (better) {
+        found = true;
+        best_violation = violation;
+        best_score = score;
+        best_actions = actions;
+        best.sells.clear();
+        best.buys.clear();
+        for (int k : sell_pick) best.sells.push_back(sells[k]);
+        for (int k : buy_pick) best.buys.push_back(buys[k]);
+      }
+    }
+  }
+  best.feasible = found && best_violation == 0.0;
+  return best;
+}
+
+}  // namespace kb
