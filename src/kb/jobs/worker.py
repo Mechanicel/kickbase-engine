@@ -72,7 +72,7 @@ def _execute(factory) -> None:
     """Send planned trades (only for users whose switches allow it)."""
     try:
         with factory.begin() as s:  # fresh plan right before sending
-            run_dry_run(s, settings=load_settings())
+            run_dry_run(s)
         if result := execute_all(factory, load_settings()):
             log.info("executed: %s", result)
     except Exception:
@@ -87,7 +87,7 @@ def job_collect_market() -> None:
         with factory.begin() as s:
             log.info("recommend: %s", recommend(s))
         with factory.begin() as s:
-            log.info("plan: %s", run_dry_run(s, settings=load_settings()))
+            log.info("plan: %s", run_dry_run(s))
         _execute(factory)
     except Exception:
         log.exception("recommend failed")

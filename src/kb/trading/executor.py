@@ -140,7 +140,7 @@ def execute_user(
                     problem = "price changed"
                 else:
                     with factory() as s:  # money tied up in bids that are still running
-                        committed = sum(open_bids(s, manager_id, now, live=True).values())
+                        committed = sum(open_bids(s, manager_id, now).values())
                     if budget - committed - amount < min(0, details.get("budget_after_plan") or 0):
                         problem = "budget no longer fits the plan"
             if problem:

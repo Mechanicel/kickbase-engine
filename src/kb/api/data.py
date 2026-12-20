@@ -280,7 +280,11 @@ def trading(
             s.execute(
                 select(m.TradeAction, m.Player)
                 .join(m.Player, m.Player.id == m.TradeAction.player_id)
-                .where(m.TradeAction.manager_id == user["manager_id"], m.TradeAction.day == day)
+                .where(
+                    m.TradeAction.manager_id == user["manager_id"],
+                    m.TradeAction.day == day,
+                    m.TradeAction.status != "dropped",
+                )
                 .order_by(m.TradeAction.kind.desc(), m.TradeAction.id)
             ).all()
             if day

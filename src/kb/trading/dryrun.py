@@ -18,9 +18,7 @@ from kb.pipeline.forecast import (
     latest_value_days,
     plan_bids,
 )
-from kb.settings import Settings
 from kb.storage import models as m
-from kb.trading import switches
 from kb.trading.planner import Holding, Limits, Offer, Plan, plan_trades
 
 BUDGET_STALE_AFTER = timedelta(hours=36)
@@ -34,28 +32,40 @@ def next_lock(s: Session, now: datetime) -> datetime | None:
     return min((k for (k,) in firsts if k > now), default=None)
 
 
-def open_bids(s: Session, manager_id: str, now: datetime, *, live: bool = False) -> dict[str, int]:
-    """Bids logged earlier whose offer is still running: player -> amount (money is reserved).
+def open_bids(s: Session, manager_id: str, now: datetime) -> dict[str, int]:
+    """Bids that were really sent (or may have been) and are still running: player -> amount.
 
-    Live: only bids that were really sent (or may have been) reserve money."""
-    query = select(m.TradeAction.player_id, m.TradeAction.amount, m.TradeAction.details).where(
-        m.TradeAction.manager_id == manager_id, m.TradeAction.kind == "buy"
+    Only these tie up money. Bids that are merely planned are decided again on every run, and a bid
+    that was won (the player is in the squad) has already been paid."""
+    day = s.scalar(
+        select(func.max(m.SquadSnapshot.snapshot_date)).where(
+            m.SquadSnapshot.manager_id == manager_id
+        )
     )
-    if live:
-        query = query.where(m.TradeAction.status.in_(["sending", "done", "unknown"]))
-    else:
-        query = query.where(m.TradeAction.status.not_in(["skipped", "failed"]))
-    rows = s.execute(query)
+    owned = set(
+        s.scalars(
+            select(m.SquadSnapshot.player_id).where(
+                m.SquadSnapshot.manager_id == manager_id, m.SquadSnapshot.snapshot_date == day
+            )
+        )
+    )
+    rows = s.execute(
+        select(m.TradeAction.player_id, m.TradeAction.amount, m.TradeAction.details).where(
+            m.TradeAction.manager_id == manager_id,
+            m.TradeAction.kind == "buy",
+            m.TradeAction.status.in_(["sending", "done", "unknown"]),
+        )
+    )
     out = {}
     for pid, amount, details in rows:
         end = details.get("expires_at")
-        if end and datetime.fromisoformat(end) > now:
+        if pid not in owned and end and datetime.fromisoformat(end) > now:
             out[pid] = amount
     return out
 
 
 def build_plan(
-    s: Session, manager_id: str, now: datetime, buffer: float, limits: Limits, *, live: bool = False
+    s: Session, manager_id: str, now: datetime, buffer: float, limits: Limits
 ) -> tuple[Plan, dict] | None:
     forecasts = latest_mv_forecasts(s)
     points = latest_points_forecasts(s)
@@ -92,7 +102,7 @@ def build_plan(
             squad.append(Holding(pid, name(p), p.position, value, f.get(3, 0.0), pts(p)))
     owned = {h.player_id for h in squad}
 
-    reserved = open_bids(s, manager_id, now, live=live)
+    reserved = open_bids(s, manager_id, now)
     at = s.scalar(select(func.max(m.MarketListing.fetched_at)))
     listings = []
     if at is not None:
@@ -146,11 +156,23 @@ def build_plan(
     return plan, info
 
 
+def drop_unplanned(s: Session, manager_id: str, keep: set[tuple[str, str]]) -> None:
+    """Earlier suggestions that the newest plan no longer contains must never be sent."""
+    for row in s.scalars(
+        select(m.TradeAction).where(
+            m.TradeAction.manager_id == manager_id,
+            m.TradeAction.status == "planned",
+            m.TradeAction.kind.in_(["buy", "sell"]),
+        )
+    ):
+        if (row.kind, row.player_id) not in keep:
+            row.status = "dropped"
+
+
 def run_dry_run(
     s: Session,
     now: datetime | None = None,
     limits: Limits = Limits(),
-    settings: Settings | None = None,
 ) -> dict[str, int]:
     """Plan for every app user and append the new decisions to the log."""
     now = now or datetime.now(UTC)
@@ -158,8 +180,7 @@ def run_dry_run(
     value_days = latest_value_days(s)
     counts: dict[str, int] = {}
     for user in s.scalars(select(m.AppUser)).all():
-        live = settings is not None and not switches.blockers(s, settings, user)
-        built = build_plan(s, user.manager_id, now, buffer, limits, live=live)
+        built = build_plan(s, user.manager_id, now, buffer, limits)
         if built is None:
             continue
         plan, info = built
@@ -196,10 +217,14 @@ def run_dry_run(
             s.execute(
                 stmt.on_conflict_do_update(
                     index_elements=["manager_id", "day", "kind", "player_id"],
-                    set_={c: stmt.excluded[c] for c in ("amount", "expected_gain", "details")},
-                    where=m.TradeAction.status == "planned",
+                    set_={
+                        c: stmt.excluded[c]
+                        for c in ("amount", "expected_gain", "details", "status")
+                    },
+                    where=m.TradeAction.status.in_(["planned", "dropped"]),
                 )
             )
             added += existed is None
+        drop_unplanned(s, user.manager_id, {(a.kind, a.player_id) for a in plan.actions})
         counts[user.manager_id] = added
     return counts

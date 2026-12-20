@@ -543,7 +543,7 @@ def test_bids_already_sent_count_against_the_budget(env):
     class Market(FakeKickbase):
         def market(self):
             return {
-                "it": [offer, {**offer, "i": "2"}],
+                "it": [offer, {**offer, "i": "3"}],
                 "mvud": "2099-01-01T21:00:00Z",
                 "day": 1,
                 "sn": "x",
@@ -560,7 +560,7 @@ def test_bids_already_sent_count_against_the_budget(env):
     with factory.begin() as s:
         s.query(models.TradeAction).delete()
         switches.set_verified(s, "buy", True)
-        for pid in ("1", "2"):
+        for pid in ("2", "3"):
             s.add(
                 models.TradeAction(
                     day=now.date(),
@@ -706,3 +706,27 @@ def test_lineups_only_run_shortly_before_a_matchday(env):
             )
         )
     assert run_lineups(factory, Settings(dry_run=False, kickbase_league_id="1")) == {}
+
+
+def test_a_suggestion_that_disappears_from_the_plan_is_never_sent(env):
+    from kb.trading.dryrun import run_dry_run
+
+    factory, live = _live_setup(env)  # plans the sale of player 1
+    with factory.begin() as s:
+        s.query(models.Prediction).filter_by(player_id="1").update(
+            {"value": 0.05}
+        )  # now rising: keep
+    with factory.begin() as s:
+        run_dry_run(s)
+    with factory() as s:
+        assert s.scalar(select(models.TradeAction)).status == "dropped"
+    fake = FakeKickbase()
+    assert _run(factory, live, fake)["done"] == 0 and fake.sent == []
+    with factory.begin() as s:
+        s.query(models.Prediction).filter_by(player_id="1").update(
+            {"value": -0.20}
+        )  # falling again
+    with factory.begin() as s:
+        run_dry_run(s)
+    with factory() as s:
+        assert s.scalar(select(models.TradeAction)).status == "planned"
