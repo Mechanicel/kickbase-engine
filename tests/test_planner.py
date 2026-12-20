@@ -12,7 +12,11 @@ def O(pid, price, pred3, pos=3, points=50):
 
 
 def squad(n=11, extra=()):
-    base = [H("gk", 10 * M, 0.02, pos=1)] + [H(f"p{i}", 10 * M, 0.02) for i in range(n - 1)]
+    # a 4-4-2 plus spares, so that everybody up to n can actually be on the pitch
+    positions = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 2, 3, 4, 2, 3]
+    base = [H("gk", 10 * M, 0.02, pos=1)] + [
+        H(f"p{i}", 10 * M, 0.02, pos=positions[i]) for i in range(n - 1)
+    ]
     return base + list(extra)
 
 
@@ -76,3 +80,13 @@ def test_does_not_thin_the_squad_for_a_gain_smaller_than_buying_again():
     assert [a.player_id for a in plan_trades(big, [], budget=0, days_to_lock=20).actions] == [
         "crash"
     ]
+
+
+def test_a_second_goalkeeper_does_not_count_towards_the_eleven():
+    from kb.trading.planner import fieldable
+
+    two_keepers = squad(11, extra=[H("gk2", 1 * M, 0.4, pos=1)])  # 12 heads, 11 can play
+    assert fieldable(two_keepers) == 11
+    falling = [*two_keepers[:-2], H("dip", 10 * M, -0.20), two_keepers[-1]]
+    near = plan_trades(falling, [], budget=0, days_to_lock=0.5)
+    assert near.actions == []  # selling would leave 10 on the pitch although 11 stay in the squad

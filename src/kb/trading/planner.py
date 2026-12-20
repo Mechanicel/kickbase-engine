@@ -87,6 +87,15 @@ def _buy_gain(o: Offer, p_win: float) -> float:
     return p_win * (o.price * (1 + o.pred3) - o.bid)
 
 
+def fieldable(holdings: list[Holding]) -> int:
+    """How many of these players can be on the pitch at once (e.g. only one of two goalkeepers)."""
+    if not holdings:
+        return 0
+    return len(
+        best_lineup([LineupPlayer(h.player_id, h.name, h.position, 1.0) for h in holdings]).players
+    )
+
+
 def _lineup_total(holdings: list[Holding], extra: list[Offer], weight: float) -> float:
     squad = [LineupPlayer(h.player_id, h.name, h.position, h.points) for h in holdings]
     squad += [LineupPlayer(o.player_id, o.name, o.position, o.points * weight) for o in extra]
@@ -134,6 +143,7 @@ def plan_trades(
             proceeds = sum(h.value for h in sold)
             kept = len(squad) - n_s
             keep_list = [h for h in squad if h.player_id not in sold_ids]
+            on_pitch = fieldable(keep_list)  # the minimum is about players who can play, not heads
             surplus = sorted((h.value for h in keep_list), reverse=True)
             recoverable = sum(surplus[: max(0, kept - limits.min_squad_at_lock)])
             sell_score = sum(_sell_gain(h) for h in sold)
@@ -143,14 +153,14 @@ def plan_trades(
                 after = cash + proceeds - sum(o.bid for o in bought)
                 debt = max(0, -after)
                 if hard:
-                    violation = debt + max(0, limits.min_squad_at_lock - kept) * 10**9
+                    violation = debt + max(0, limits.min_squad_at_lock - on_pitch) * 10**9
                     violation += 10**9 * (not any(h.position == 1 for h in keep_list))
                 else:
                     allowed = min(recoverable, limits.max_debt_share * squad_value)
                     violation = max(0, debt - allowed)
                 score = sell_score + sum(_buy_gain(o, limits.bid_win_probability) for o in bought)
                 score -= limits.min_gain_per_action * (n_s + len(bought))
-                score -= replacement * max(0, limits.min_squad_at_lock - kept - len(bought))
+                score -= replacement * max(0, limits.min_squad_at_lock - on_pitch - len(bought))
                 if points_count:
                     gain_pts = (
                         _lineup_total(keep_list, list(bought), limits.bid_win_probability)
