@@ -238,6 +238,11 @@ class Toggle(BaseModel):
     accept_risk: bool = False
 
 
+class LineupToggle(BaseModel):
+    enabled: bool
+    accept_risk: bool = False
+
+
 class Pause(BaseModel):
     paused: bool
 
@@ -250,6 +255,10 @@ def _trading_state(s: Session, settings: Settings, manager_id: str) -> dict:
         "paused": switches.is_paused(s),
         "mode": "dry_run" if reasons else "live",
         "blockers": reasons,
+        "auto_lineup_enabled": bool(
+            user and user.auto_lineup_enabled and user.auto_trade_consent_at
+        ),
+        "lineup_blockers": switches.lineup_blockers(s, settings, user),
     }
 
 
@@ -310,6 +319,27 @@ def set_enabled(
         if body.enabled and not body.accept_risk:
             raise HTTPException(400, "switching on needs the risk to be accepted")
         row.auto_trade_enabled = body.enabled
+        if body.enabled:
+            row.auto_trade_consent_at = datetime.now(UTC)
+        s.flush()
+        return _trading_state(s, settings, user["manager_id"])
+
+
+@router.post("/trading/lineup")
+def set_lineup_switch(
+    body: LineupToggle,
+    user: dict = Depends(require_user),
+    factory: sessionmaker[Session] = Depends(get_factory),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """A user's own lineup switch."""
+    with factory.begin() as s:
+        row = s.get(m.AppUser, user["manager_id"])
+        if row is None:
+            raise HTTPException(404, "sign in again")
+        if body.enabled and not body.accept_risk:
+            raise HTTPException(400, "switching on needs the risk to be accepted")
+        row.auto_lineup_enabled = body.enabled
         if body.enabled:
             row.auto_trade_consent_at = datetime.now(UTC)
         s.flush()

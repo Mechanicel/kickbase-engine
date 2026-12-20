@@ -168,7 +168,7 @@ function Track({ data }: { data: Performance | null }) {
 function TradingPlan() {
   const [data, setData] = useState<Trading | null>(null);
   const [error, setError] = useState("");
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<"trade" | "lineup" | null>(null);
   const load = () =>
     api
       .trading()
@@ -197,9 +197,17 @@ function TradingPlan() {
           <input
             type="checkbox"
             checked={data.auto_trade_enabled}
-            onChange={(e) => (e.target.checked ? setAsking(true) : void change(() => api.setAutoTrade(false)))}
+            onChange={(e) => (e.target.checked ? setAsking("trade") : void change(() => api.setAutoTrade(false)))}
           />
           My automatic trading
+        </label>
+        <label>
+          <input
+            type="checkbox"
+            checked={data.auto_lineup_enabled}
+            onChange={(e) => (e.target.checked ? setAsking("lineup") : void change(() => api.setAutoLineup(false)))}
+          />
+          Set my lineup before matchdays
         </label>
         <button onClick={() => change(() => api.setPaused(!data.paused))}>
           {data.paused ? "Resume trading for everyone" : "Stop all trading"}
@@ -208,22 +216,28 @@ function TradingPlan() {
       {asking && (
         <div className="consent">
           <p>
-            With this switch on, the engine buys and sells players of your squad on its own, without asking
-            again. The Kickbase terms forbid software that plays in place of the player: your account can be
-            blocked, without refund. Sales cannot be undone, and the forecasts are not yet proven.
+            {asking === "trade"
+              ? "With this switch on, the engine bids for and sells players on its own, without asking again. Sales cannot be undone."
+              : "With this switch on, the engine replaces your lineup with its suggestion about 100 minutes before a matchday starts."}{" "}
+            The Kickbase terms forbid software that plays in place of the player: your account can be blocked,
+            without refund. The forecasts are not yet proven.
           </p>
           <button
             onClick={() => {
-              setAsking(false);
-              void change(() => api.setAutoTrade(true));
+              const kind = asking;
+              setAsking(null);
+              void change(() => (kind === "trade" ? api.setAutoTrade(true) : api.setAutoLineup(true)));
             }}
           >
             I accept the risk, switch on
           </button>
-          <button onClick={() => setAsking(false)}>Cancel</button>
+          <button onClick={() => setAsking(null)}>Cancel</button>
         </div>
       )}
       {data.blockers.length > 0 && <p className="muted small">No real trade happens: {data.blockers.join("; ")}.</p>}
+      {data.lineup_blockers.length > 0 && (
+        <p className="muted small">The lineup is not set automatically: {data.lineup_blockers.join("; ")}.</p>
+      )}
       {rows.length === 0 ? (
         <p className="muted">Nothing worth doing in the latest plan.</p>
       ) : (

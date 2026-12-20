@@ -18,6 +18,7 @@ from kb.storage.db import make_session_factory
 from kb.storage.raw import raw_hook
 from kb.trading.dryrun import run_dry_run
 from kb.trading.executor import execute_all
+from kb.trading.lineup_exec import run_lineups
 
 log = logging.getLogger(__name__)
 TZ = "Europe/Berlin"
@@ -98,6 +99,13 @@ def job_collect_matchday() -> None:
         log.info("collect_matchday: %s", collect_matchday(client, factory))
 
 
+def job_lineups() -> None:
+    """Cheap unless a matchday is about to start."""
+    factory = make_session_factory()
+    if result := run_lineups(factory, load_settings()):
+        log.info("lineups: %s", result)
+
+
 def build_scheduler() -> BlockingScheduler:
     sched = BlockingScheduler(timezone=TZ)
     common = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
@@ -119,6 +127,7 @@ def build_scheduler() -> BlockingScheduler:
         id="collect_matchday",
         **common,
     )
+    sched.add_job(job_lineups, CronTrigger(minute="*/10", timezone=TZ), id="lineups", **common)
     return sched
 
 

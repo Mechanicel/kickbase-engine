@@ -583,3 +583,126 @@ def test_bids_already_sent_count_against_the_budget(env):
     assert (
         result["done"] == 1 and result["skipped"] == 1 and len(fake.sent) == 1
     )  # 1000 covers only one
+
+
+class FakeSquad(FakeKickbase):
+    """13 players: the two midfielders on the bench are fit, one starter is injured."""
+
+    def __init__(self, size=13):
+        super().__init__()
+        self.size, self.lineups = size, []
+
+    def squad(self, manager_id):
+        positions = [1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 3, 3][: self.size]
+        items = []
+        for n, pos in enumerate(positions):
+            item = {
+                "pi": str(100 + n),
+                "pn": f"p{n}",
+                "tid": "9",
+                "pos": pos,
+                "st": 1 if n == 5 else 0,
+                "mv": 1,
+            }
+            if n < 11:
+                item["lo"] = n
+            items.append(item)
+        return {"u": manager_id, "unm": "me", "it": items}
+
+    def set_lineup(self, formation, player_ids):
+        self.lineups.append((formation, player_ids))
+
+
+def _lineup_setup(env, *, verified=True):
+    from kb.trading import switches
+
+    _, factory = env
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    assert c.post("/api/trading/lineup", json={"enabled": True}).status_code == 400  # risk first
+    on = c.post("/api/trading/lineup", json={"enabled": True, "accept_risk": True}).json()
+    assert on["auto_lineup_enabled"] and on["auto_trade_enabled"] is False  # separate switches
+    today = date.today()
+    with factory.begin() as s:
+        for n in range(13):
+            s.add(
+                models.Player(
+                    id=str(100 + n),
+                    first_name="",
+                    last_name=f"p{n}",
+                    team_id="9",
+                    position=3,
+                    status=0,
+                )
+            )
+        s.flush()
+        for n in range(13):
+            s.add(
+                models.Prediction(
+                    model_version="baseline-points-v1",
+                    player_id=str(100 + n),
+                    made_on=today,
+                    target="points_next_game",
+                    horizon_days=3,
+                    value=10.0 + n,
+                )
+            )
+        if verified:
+            switches.set_verified(s, "lineup", True)
+    live = Settings(
+        dry_run=False, kickbase_email="me@x.de", kickbase_password="pw", kickbase_league_id="1"
+    )
+    return factory, live
+
+
+def test_lineup_is_set_once_per_matchday_and_only_when_allowed(env):
+    from kb.trading.lineup_exec import set_lineup_for
+
+    factory, live = _lineup_setup(env)
+    lock = datetime.now(UTC)
+    fake = FakeSquad()
+    call = lambda settings: set_lineup_for(factory, settings, ME, lock, make_client=lambda *_: fake)
+    assert call(live.model_copy(update={"dry_run": True})) == "off" and fake.lineups == []
+    assert call(live) == "set"
+    assert call(live) == "already" and len(fake.lineups) == 1
+    formation, ids = fake.lineups[0]
+    assert (
+        len(ids) == 11 and ids[0] == "100" and "105" not in ids
+    )  # goalkeeper first, injured left out
+    assert formation.count("-") == 2
+
+
+def test_lineup_needs_a_test_and_eleven_players(env):
+    from kb.trading.lineup_exec import set_lineup_for
+
+    factory, live = _lineup_setup(env, verified=False)
+    lock = datetime.now(UTC)
+    fake = FakeSquad()
+    assert set_lineup_for(factory, live, ME, lock, make_client=lambda *_: fake) == "off"
+    from kb.trading import switches
+
+    with factory.begin() as s:
+        switches.set_verified(s, "lineup", True)
+    small = FakeSquad(size=10)
+    assert set_lineup_for(factory, live, ME, lock, make_client=lambda *_: small) == "incomplete"
+    assert small.lineups == []
+
+
+def test_lineups_only_run_shortly_before_a_matchday(env):
+    from datetime import timedelta as td
+
+    from kb.trading.lineup_exec import run_lineups
+
+    _, factory = env
+    with factory.begin() as s:
+        s.add(
+            models.Fixture(
+                match_id="m",
+                season="s",
+                matchday=1,
+                home_id="1",
+                away_id="2",
+                kickoff=datetime.now(UTC) + td(days=3),
+            )
+        )
+    assert run_lineups(factory, Settings(dry_run=False, kickbase_league_id="1")) == {}

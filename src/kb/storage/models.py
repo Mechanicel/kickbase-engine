@@ -211,6 +211,7 @@ class AppUser(Base):
     auto_trade_consent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )  # risk accepted
+    auto_lineup_enabled: Mapped[bool] = mapped_column(Boolean, default=False)  # per-user switch
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # set when a stored password was rejected; no further automatic attempts until the next login

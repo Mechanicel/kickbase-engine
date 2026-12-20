@@ -20,9 +20,16 @@ and the eleven players with the most expected points, next to the lineup the man
   10 players), slots stay empty.
 - Ties are decided in favour of the players and formation already set, so the suggestion does not flip for nothing.
 
+## Setting the lineup automatically
+
+`kb/trading/lineup_exec.py`, checked every 10 minutes: between 100 and 3 minutes before the first kickoff of a
+matchday, the squad is read fresh (injuries) and the suggested lineup is sent with
+`POST .../lineup {"type": "5-4-1", "players": [ids ordered GK, DEF, MID, FWD]}` (tested on 20 Dec 2026 with an
+unchanged lineup: accepted, nothing changed). Needs `DRY_RUN=false`, trading not paused, the user's lineup switch
+(risk accepted), credentials and `kb verify lineup`. At most one attempt per user and matchday, logged in
+`trade_action` (kind `lineup`). Only complete lineups of eleven are sent; the format for empty slots is unknown.
+
 ## Not done
 
-- The lineup is only suggested. Setting it (`POST .../lineup`) is not implemented and is part of the
-  later, opt-in automatic trading/lineup phase.
-- The lock time of the lineup is not used yet (it is in the `lineup/overview` response of the user's own token).
 - Captain, bench order and the start probability are not considered.
+- Lineups of squads that cannot fill eleven slots are left untouched.

@@ -166,6 +166,14 @@ class KickbaseClient:
             "DELETE", f"/v4/leagues/{self.league_id}/market/{player_id}/offers/{offer_id}"
         )
 
+    def set_lineup(self, formation: str, player_ids: list[str]) -> Any:
+        """Players ordered by slot: goalkeeper, defenders, midfielders, forwards (tested 20 Dec)."""
+        return self._send(
+            "POST",
+            f"/v4/leagues/{self.league_id}/lineup",
+            {"type": formation, "players": player_ids},
+        )
+
     def sell_to_kickbase(self, player_id: str) -> Any:
         return self._send("POST", f"/v4/leagues/{self.league_id}/market/{player_id}/sell")
 

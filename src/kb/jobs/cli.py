@@ -113,8 +113,8 @@ def verify(kind: str, ok: bool = True) -> None:
     """Record that a real test of 'buy' or 'sell' worked (or --no-ok to lock it again)."""
     from kb.trading.switches import set_verified
 
-    if kind not in ("buy", "sell"):
-        raise typer.BadParameter("kind must be buy or sell")
+    if kind not in ("buy", "sell", "lineup"):
+        raise typer.BadParameter("kind must be buy, sell or lineup")
     with make_session_factory().begin() as s:
         set_verified(s, kind, ok)
     typer.echo(f"{kind}: {'verified' if ok else 'locked'}")

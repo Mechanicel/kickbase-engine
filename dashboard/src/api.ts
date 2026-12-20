@@ -96,6 +96,8 @@ export interface Trading {
   paused: boolean;
   mode: string;
   blockers: string[];
+  auto_lineup_enabled: boolean;
+  lineup_blockers: string[];
 }
 export interface History {
   name: string;
@@ -149,6 +151,11 @@ export const api = {
   trading: () => request<Trading>("/api/trading"),
   setAutoTrade: (enabled: boolean) =>
     request<Trading>("/api/trading/enabled", {
+      method: "POST",
+      body: JSON.stringify({ enabled, accept_risk: enabled }),
+    }),
+  setAutoLineup: (enabled: boolean) =>
+    request<Trading>("/api/trading/lineup", {
       method: "POST",
       body: JSON.stringify({ enabled, accept_risk: enabled }),
     }),

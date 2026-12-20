@@ -90,7 +90,8 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab
 - [ ] Use the lineup lock time and the start probability in the lineup suggestion
 - [ ] Monte Carlo simulation of matchdays
-- [ ] `lineup` job 90 min before kickoff
+- [x] Automatic lineup about 100 min before a matchday (own switch, one attempt, format tested with an unchanged lineup)
+- [ ] `kb verify lineup` on the VM after deploying; first real run on 15 Jan
 - [x] Review: outcome of every buy/sell suggestion after 1 and 3 days, bid compared with the next purchase, "Track record" in the UI (`/api/performance`)
 
 ## Phase 5: Dashboard and extra sources
