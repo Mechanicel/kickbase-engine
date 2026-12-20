@@ -127,7 +127,7 @@ def build_scheduler() -> BlockingScheduler:
         id="collect_matchday",
         **common,
     )
-    sched.add_job(job_lineups, CronTrigger(minute="*/10", timezone=TZ), id="lineups", **common)
+    sched.add_job(job_lineups, CronTrigger(minute="*/5", timezone=TZ), id="lineups", **common)
     return sched
 
 

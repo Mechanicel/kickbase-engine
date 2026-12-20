@@ -32,7 +32,7 @@ from kb.trading.executor import user_client
 
 log = logging.getLogger(__name__)
 
-LEAD = timedelta(minutes=100)  # start setting the lineup this long before the first kickoff
+LEAD = timedelta(minutes=30)  # late on purpose: official line-ups are usually known by then
 TOO_LATE = timedelta(minutes=3)
 
 

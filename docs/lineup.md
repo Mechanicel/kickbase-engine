@@ -22,7 +22,7 @@ and the eleven players with the most expected points, next to the lineup the man
 
 ## Setting the lineup automatically
 
-`kb/trading/lineup_exec.py`, checked every 10 minutes: between 100 and 3 minutes before the first kickoff of a
+`kb/trading/lineup_exec.py`, checked every 5 minutes: between 30 and 3 minutes before the first kickoff of a
 matchday, the squad is read fresh (injuries) and the suggested lineup is sent with
 `POST .../lineup {"type": "5-4-1", "players": [ids ordered GK, DEF, MID, FWD]}` (tested on 20 Dec 2026 with an
 unchanged lineup: accepted, nothing changed). Needs `DRY_RUN=false`, trading not paused, the user's lineup switch

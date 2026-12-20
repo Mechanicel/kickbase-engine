@@ -218,7 +218,7 @@ function TradingPlan() {
           <p>
             {asking === "trade"
               ? "With this switch on, the engine bids for and sells players on its own, without asking again. Sales cannot be undone."
-              : "With this switch on, the engine replaces your lineup with its suggestion about 100 minutes before a matchday starts."}{" "}
+              : "With this switch on, the engine replaces your lineup with its suggestion about 30 minutes before a matchday starts."}{" "}
             The Kickbase terms forbid software that plays in place of the player: your account can be blocked,
             without refund. The forecasts are not yet proven.
           </p>
