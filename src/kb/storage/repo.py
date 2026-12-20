@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import datetime, timedelta
 
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -121,6 +122,12 @@ def save_managers(s: Session, managers: list, my_id: str | None) -> None:
 
 
 def save_squad(s: Session, squad, day) -> None:
+    """The newest response is the squad of that day: players sold since the last run are removed."""
+    s.execute(
+        delete(m.SquadSnapshot).where(
+            m.SquadSnapshot.manager_id == squad.manager_id, m.SquadSnapshot.snapshot_date == day
+        )
+    )
     players = [
         {
             "id": p.player_id,

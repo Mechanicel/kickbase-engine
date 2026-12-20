@@ -900,3 +900,27 @@ def test_withdrawal_runs_first_and_a_bid_changed_by_hand_is_left_alone(env):
     by_hand = OfferMarket({"7": 9_000_000})
     assert _run(factory, live, by_hand)["skipped"] >= 1
     assert by_hand.bids == {"7": 9_000_000} and ("withdraw", "7") not in by_hand.sent
+
+
+def test_a_new_squad_snapshot_drops_sold_players(env):
+    from kb.collectors.models import Squad
+    from kb.storage import repo
+
+    _, factory = env
+
+    def squad(*ids):
+        players = [{"pi": i, "pn": i, "tid": "9", "pos": 3, "st": 0, "mv": 1} for i in ids]
+        return Squad.model_validate({"u": ME, "unm": "me", "it": players})
+
+    today = date.today()
+    with factory.begin() as s:
+        repo.save_squad(s, squad("20", "21"), today)
+    with factory.begin() as s:
+        repo.save_squad(s, squad("21"), today)  # "20" was sold in between
+    with factory() as s:
+        ids = s.scalars(
+            select(models.SquadSnapshot.player_id).where(
+                models.SquadSnapshot.manager_id == ME, models.SquadSnapshot.snapshot_date == today
+            )
+        )
+        assert sorted(ids) == ["21"]

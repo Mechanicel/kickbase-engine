@@ -105,7 +105,7 @@ def backfill_history(
 
 
 def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> dict:
-    """Light run (several times a day): market and budget only."""
+    """Light run (several times a day): market, budget and the squads of the tool's users."""
     now = datetime.now(UTC)
     market = Market.model_validate(client.market())
     budget = Budget.model_validate(client.budget())
@@ -114,6 +114,12 @@ def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> di
         repo.ensure_manager(s, my_id, client.user_name or my_id, is_me=True)
         repo.save_market(s, market, now)
         repo.save_budget(s, budget, now, my_id)
+        # squads of the tool's users: their own trades must be known before the next plan
+        managers = sorted(set(s.scalars(select(models.AppUser.manager_id))) | {my_id})
+    for manager_id in managers:
+        squad = Squad.model_validate(client.squad(manager_id))
+        with factory.begin() as s:
+            repo.save_squad(s, squad, now.date())
     activities = collect_activities(client, factory, max_pages=2)
     return {"market_players": len(market.items), "budget": budget.budget, "activities": activities}
 
