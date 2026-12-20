@@ -21,9 +21,11 @@ from kb.pipeline.forecast import (
     plan_bids,
 )
 from kb.storage import models as m
-from kb.trading.planner import Holding, Limits, Offer, Plan, plan_trades
+from kb.trading.planner import Action, Holding, Limits, Offer, Plan, plan_trades
 
 BUDGET_STALE_AFTER = timedelta(hours=36)
+# an open bid is only given up for something that is expected to earn clearly more than this
+KEEP_BONUS = 100_000
 
 
 def next_lock(s: Session, now: datetime) -> datetime | None:
@@ -104,7 +106,7 @@ def build_plan(
             squad.append(Holding(pid, name(p), p.position, value, f.get(3, 0.0), pts(p)))
     owned = {h.player_id for h in squad}
 
-    reserved = open_bids(s, manager_id, now)
+    pending = open_bids(s, manager_id, now)
     at = s.scalar(select(func.max(m.MarketListing.fetched_at)))
     listings = []
     if at is not None:
@@ -112,9 +114,8 @@ def build_plan(
             p, f = players.get(ls.player_id), forecasts.get(ls.player_id, {})
             if (
                 not p
-                or p.status != 0
+                or p.status != 0  # not fit: never bid; an open bid on this player is withdrawn
                 or ls.player_id in owned
-                or ls.player_id in reserved
                 or ls.expires_at <= now
             ):
                 continue
@@ -123,6 +124,13 @@ def build_plan(
                     (Candidate(p.id, name(p), ls.price, f[1], f[3], p.status, {}), ls, p)
                 )
     lock = next_lock(s, now)
+    listed = {p.id for _, _, p in listings}
+    # open bids the planner cannot judge (not on the latest market): their money stays tied up
+    unlisted = {
+        pid: amount
+        for pid, amount in pending.items()
+        if pid not in listed and not (pid in players and players[pid].status != 0)
+    }
     offers = []
     for c, ls, p in listings:
         planned = plan_bids([c], budget=None, buffer=buffer)
@@ -132,6 +140,11 @@ def build_plan(
             if planned
             else math.ceil(ls.price * (1 + buffer) / BID_ROUND) * BID_ROUND
         )
+        pred3 = c.pred3
+        if p.id in pending:  # our bid is there already: keep it unless something is clearly better
+            bid = pending[p.id]
+            if pred3 > 0:
+                pred3 += KEEP_BONUS / (limits.bid_win_probability * ls.price)
         offers.append(
             Offer(
                 p.id,
@@ -139,7 +152,7 @@ def build_plan(
                 p.position,
                 ls.price,
                 bid,
-                c.pred3,
+                pred3,
                 pts(p),
                 ls.expires_at.isoformat(),
                 before_lock=lock is None or ls.expires_at < lock,
@@ -151,13 +164,14 @@ def build_plan(
         squad,
         offers,
         budget=budget_row.budget,
-        reserved=sum(reserved.values()),
+        reserved=sum(unlisted.values()),
         days_to_lock=days,
         limits=limits,
     )
     info = {
         "budget": budget_row.budget,
-        "reserved": sum(reserved.values()),
+        "reserved": sum(unlisted.values()),
+        "open_bids": {pid: amount for pid, amount in pending.items() if pid not in unlisted},
         "budget_stale": now - budget_row.fetched_at > BUDGET_STALE_AFTER,
         "next_lock": lock.isoformat() if lock else None,
     }
@@ -170,7 +184,7 @@ def drop_unplanned(s: Session, manager_id: str, keep: set[tuple[str, str]]) -> N
         select(m.TradeAction).where(
             m.TradeAction.manager_id == manager_id,
             m.TradeAction.status == "planned",
-            m.TradeAction.kind.in_(["buy", "sell"]),
+            m.TradeAction.kind.in_(["buy", "sell", "withdraw"]),
         )
     ):
         if (row.kind, row.player_id) not in keep:
@@ -193,7 +207,17 @@ def run_dry_run(
             continue
         plan, info = built
         added = 0
-        for a in plan.actions:
+        wanted = {a.player_id for a in plan.actions if a.kind == "buy"}
+        # a kept bid needs no new row; an open bid that is not in the plan any more is withdrawn
+        actions = [
+            a for a in plan.actions if not (a.kind == "buy" and a.player_id in info["open_bids"])
+        ]
+        actions += [
+            Action("withdraw", pid, pid, amount, 0.0)
+            for pid, amount in info["open_bids"].items()
+            if pid not in wanted
+        ]
+        for a in actions:
             details = {
                 **a.details,
                 "as_of": value_days[a.player_id].isoformat() if a.player_id in value_days else None,
@@ -234,6 +258,6 @@ def run_dry_run(
                 )
             )
             added += existed is None
-        drop_unplanned(s, user.manager_id, {(a.kind, a.player_id) for a in plan.actions})
+        drop_unplanned(s, user.manager_id, {(a.kind, a.player_id) for a in actions})
         counts[user.manager_id] = added
     return counts

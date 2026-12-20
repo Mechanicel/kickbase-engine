@@ -26,6 +26,19 @@ that moment means no points (Kickbase help, "Konto im Minus zum Anpfiff").
 - No guarantee: if the market has nobody suitable, money is short or a bid loses, a slot stays empty.
 - Maximum squad size: 16 (confirmed by the owner).
 
+## Open bids
+
+Every run decides again about the engine's own open bids. A bid is **withdrawn** if the player is now forecast to
+fall or is not fit, or if something clearly better needs the money (the open bid gets a bonus of 100,000 so that
+equal offers do not make it swap back and forth). Order: withdraw, confirm it is gone, then sell, then bid. A
+withdrawn bid is not placed again the same day. Bids changed or placed by hand in the app are never touched; the
+money in any open offer of ours (as the market shows it) counts as tied up.
+
+Limit: the engine only runs at 8:05, 13:05, 18:05 and 22:30; an offer that ends in between cannot be reacted to.
+
+A "buy only from the second day of a trend" rule was backtested and not adopted: only 1.5 % of the buy signals come
+on day one, and those were on average the most profitable.
+
 ## Assumptions that are not confirmed
 
 - A negative budget at kickoff means no points (only a newspaper source, no official page found).

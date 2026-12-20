@@ -25,7 +25,6 @@ from kb.collectors.models import Budget, Market, Squad
 from kb.settings import Settings
 from kb.storage import models as m
 from kb.trading import switches
-from kb.trading.dryrun import open_bids
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +70,21 @@ def _claim(factory: sessionmaker[Session], action_id: int) -> bool:
         return s.execute(stmt).first() is not None
 
 
+def _mark_withdrawn(factory: sessionmaker[Session], manager_id: str, player_id: str) -> None:
+    """The bid no longer ties up money and is not placed again the same day."""
+    with factory.begin() as s:
+        s.execute(
+            update(m.TradeAction)
+            .where(
+                m.TradeAction.manager_id == manager_id,
+                m.TradeAction.kind == "buy",
+                m.TradeAction.player_id == player_id,
+                m.TradeAction.status == "done",
+            )
+            .values(status="withdrawn")
+        )
+
+
 def execute_user(
     factory: sessionmaker[Session],
     settings: Settings,
@@ -93,7 +107,8 @@ def execute_user(
                     m.TradeAction.manager_id == manager_id, m.TradeAction.status == "planned"
                 )
             )
-            if r.kind in verified
+            if ("buy" if r.kind == "withdraw" else r.kind)
+            in verified  # bid and withdrawal were tested together
             and r.details.get("planned_at")
             and now - datetime.fromisoformat(r.details["planned_at"]) <= FRESH
         ]
@@ -106,7 +121,8 @@ def execute_user(
             len(rows),
         )
         return counts
-    rows.sort(key=lambda r: (r[1] != "sell", r[0]))  # sales first: they raise the money
+    order = {"withdraw": 0, "sell": 1, "buy": 2}  # free tied money, then raise money, then spend
+    rows.sort(key=lambda r: (order[r[1]], r[0]))
 
     try:
         client = make_client(settings, user)
@@ -123,7 +139,14 @@ def execute_user(
                     break
             market = Market.model_validate(client.market())
             budget = Budget.model_validate(client.budget()).budget
-            if kind == "sell":
+            if kind == "withdraw":
+                offer = next((i for i in market.items if i.player_id == pid), None)
+                problem = None
+                if offer is None or offer.own_bid is None:
+                    problem = "no open bid of ours on this player"
+                elif offer.own_bid != amount:
+                    problem = "the bid was changed by hand, left alone"
+            elif kind == "sell":
                 squad = Squad.model_validate(client.squad(manager_id))
                 player = next((p for p in squad.players if p.player_id == pid), None)
                 problem = None
@@ -139,8 +162,8 @@ def execute_user(
                 elif not offer.price <= amount <= offer.price * MAX_BID_OVER_PRICE:
                     problem = "price changed"
                 else:
-                    with factory() as s:  # money tied up in bids that are still running
-                        committed = sum(open_bids(s, manager_id, now).values())
+                    # money tied up in our open offers as Kickbase shows them (also bids placed by hand)
+                    committed = sum(i.own_bid or 0 for i in market.items)
                     if budget - committed - amount < min(0, details.get("budget_after_plan") or 0):
                         problem = "budget no longer fits the plan"
             if problem:
@@ -150,11 +173,15 @@ def execute_user(
             if not _claim(factory, action_id):
                 continue
             try:
-                response = (
-                    client.sell_to_kickbase(pid)
-                    if kind == "sell"
-                    else client.place_bid(pid, amount)
-                )
+                if kind == "sell":
+                    response = client.sell_to_kickbase(pid)
+                elif kind == "buy":
+                    response = client.place_bid(pid, amount)
+                else:
+                    response = client.withdraw_bid(pid, offer.own_offer_id)
+                    after = Market.model_validate(client.market())
+                    if any(i.player_id == pid and i.own_bid for i in after.items):
+                        raise KickbaseUnknownOutcome("the bid is still shown after withdrawing it")
             except KickbaseUnknownOutcome as exc:
                 _finish(factory, action_id, "unknown", str(exc))
                 with factory.begin() as s:
@@ -167,6 +194,8 @@ def execute_user(
                 counts["failed"] += 1
                 continue
             _finish(factory, action_id, "done", "sent", response)
+            if kind == "withdraw":
+                _mark_withdrawn(factory, manager_id, pid)
             counts["done"] += 1
     finally:
         client.close()

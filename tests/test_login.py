@@ -528,7 +528,7 @@ def test_bids_already_sent_count_against_the_budget(env):
     factory, live = _live_setup(env)
     now = datetime.now(UTC)
     offer = {
-        "i": "1",
+        "i": "2",
         "n": "B",
         "tid": "9",
         "pos": 3,
@@ -542,8 +542,9 @@ def test_bids_already_sent_count_against_the_budget(env):
 
     class Market(FakeKickbase):
         def market(self):
+            mine = {pid: {"uop": 600, "uoid": "me"} for _, pid in self.sent}
             return {
-                "it": [offer, {**offer, "i": "3"}],
+                "it": [{**o, **mine.get(o["i"], {})} for o in (offer, {**offer, "i": "3"})],
                 "mvud": "2099-01-01T21:00:00Z",
                 "day": 1,
                 "sn": "x",
@@ -580,6 +581,7 @@ def test_bids_already_sent_count_against_the_budget(env):
             )
     fake = Market()
     result = execute_user(factory, live, ME, make_client=lambda *_: fake)
+    assert [pid for _, pid in fake.sent] == ["2"]  # the second one no longer fits
     assert (
         result["done"] == 1 and result["skipped"] == 1 and len(fake.sent) == 1
     )  # 1000 covers only one
@@ -748,3 +750,153 @@ def test_a_skipped_action_is_planned_again_but_a_sent_or_failed_one_is_not(env):
             run_dry_run(s)
         with factory() as s:
             assert s.scalar(select(models.TradeAction)).status == after, before
+
+
+M = 1_000_000
+
+
+class OfferMarket(FakeKickbase):
+    """Market with offers on players 7 and 8; `bids` are the offers Kickbase shows as ours."""
+
+    def __init__(self, bids):
+        super().__init__()
+        self.bids = dict(bids)
+
+    def market(self):
+        items = []
+        for pid in ("7", "8"):
+            item = {
+                "i": pid,
+                "n": "x",
+                "tid": "9",
+                "pos": 3,
+                "st": 0,
+                "mvt": 1,
+                "tfhmvt": 0,
+                "mv": 10 * M,
+                "prc": 10 * M,
+                "exs": 3600,
+            }
+            if pid in self.bids:
+                item |= {"uop": self.bids[pid], "uoid": "me"}
+            items.append(item)
+        return {"it": items, "mvud": "2099-01-01T21:00:00Z", "day": 1, "sn": "x"}
+
+    def budget(self):
+        return {"b": 12 * M}
+
+    def place_bid(self, player_id, price):
+        self.sent.append(("buy", player_id))
+        self.bids[player_id] = price
+        return {}
+
+    def withdraw_bid(self, player_id, offer_id):
+        self.sent.append(("withdraw", player_id))
+        self.bids.pop(player_id, None)
+        return {}
+
+
+def _open_bid_setup(env, *, forecast_7, forecast_8):
+    """We have an open bid of 10.3 M on player 7; player 8 is also on the market. Budget 12 M."""
+    from datetime import timedelta as td
+
+    from kb.trading import switches
+
+    _, factory = env
+    c = make_client(env)
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})
+    c.post("/api/trading/enabled", json={"enabled": True, "accept_risk": True})
+    now = datetime.now(UTC)
+    with factory.begin() as s:
+        s.query(models.MarketListing).delete()
+        s.add(models.MyBudget(manager_id=ME, fetched_at=now + td(seconds=5), budget=12 * M))
+        for pid, f in (("7", forecast_7), ("8", forecast_8)):
+            s.add(
+                models.Player(
+                    id=pid, first_name="", last_name=f"p{pid}", team_id="9", position=3, status=0
+                )
+            )
+            s.flush()
+            s.add(
+                models.MarketListing(
+                    fetched_at=now,
+                    player_id=pid,
+                    price=10 * M,
+                    market_value=10 * M,
+                    expires_at=now + td(hours=5),
+                )
+            )
+            for h in (1, 3):
+                s.add(
+                    models.Prediction(
+                        model_version="baseline-momentum-v2",
+                        player_id=pid,
+                        made_on=date.today(),
+                        target="market_value_pct",
+                        horizon_days=h,
+                        value=f,
+                    )
+                )
+        s.add(
+            models.TradeAction(
+                day=now.date(),
+                manager_id=ME,
+                kind="buy",
+                player_id="7",
+                amount=10_300_000,
+                expected_gain=1,
+                mode="live",
+                status="done",
+                details={"expires_at": (now + td(hours=5)).isoformat()},
+            )
+        )
+        for kind in ("buy", "sell"):
+            switches.set_verified(s, kind, True)
+    live = Settings(
+        dry_run=False, kickbase_email="me@x.de", kickbase_password="pw", kickbase_league_id="1"
+    )
+    return factory, live
+
+
+def _planned(factory):
+    from kb.trading.dryrun import run_dry_run
+
+    with factory.begin() as s:
+        run_dry_run(s)
+    with factory() as s:
+        rows = s.scalars(select(models.TradeAction).where(models.TradeAction.status == "planned"))
+        return sorted((r.kind, r.player_id) for r in rows if r.kind != "sell")
+
+
+def test_open_bid_is_withdrawn_when_the_player_starts_falling(env):
+    factory, live = _open_bid_setup(env, forecast_7=-0.10, forecast_8=-0.10)
+    assert _planned(factory) == [("withdraw", "7")]
+    fake = OfferMarket({"7": 10_300_000})
+    assert _run(factory, live, fake)["done"] == 1
+    assert fake.sent == [("withdraw", "7")] and fake.bids == {}
+    with factory() as s:
+        status = s.scalar(select(models.TradeAction.status).where(models.TradeAction.kind == "buy"))
+        assert status == "withdrawn"
+    assert _planned(factory) == []  # no flip-flop: not bid again
+
+
+def test_open_bid_is_kept_against_an_equal_offer_and_swapped_for_a_clearly_better_one(env):
+    factory, _ = _open_bid_setup(env, forecast_7=0.10, forecast_8=0.10)
+    assert _planned(factory) == []  # equally good: keep the bid, only one of the two is affordable
+    with factory.begin() as s:
+        s.query(models.Prediction).filter_by(player_id="8").update({"value": 0.20})
+    assert _planned(factory) == [("buy", "8"), ("withdraw", "7")]
+
+
+def test_withdrawal_runs_first_and_a_bid_changed_by_hand_is_left_alone(env):
+    factory, live = _open_bid_setup(env, forecast_7=0.10, forecast_8=0.20)
+    _planned(factory)
+    fake = OfferMarket({"7": 10_300_000})
+    assert _run(factory, live, fake)["done"] == 2
+    assert [k for k, _ in fake.sent] == ["withdraw", "buy"]
+
+    with factory.begin() as s:
+        s.query(models.TradeAction).filter_by(kind="withdraw").update({"status": "planned"})
+    by_hand = OfferMarket({"7": 9_000_000})
+    assert _run(factory, live, by_hand)["skipped"] >= 1
+    assert by_hand.bids == {"7": 9_000_000} and ("withdraw", "7") not in by_hand.sent

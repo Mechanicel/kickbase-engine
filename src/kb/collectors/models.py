@@ -51,6 +51,8 @@ class MarketItem(_Model):
     price: int = Field(alias="prc")
     expires_in_s: int = Field(alias="exs")
     offer_count: int = Field(0, alias="ofc")
+    own_bid: int | None = Field(None, alias="uop")  # our open offer (seen in a real test)
+    own_offer_id: Id | None = Field(None, alias="uoid")
     start_prob: int | None = Field(
         None, alias="prob"
     )  # Vermutung: Einsatz-/Startwahrscheinlichkeit

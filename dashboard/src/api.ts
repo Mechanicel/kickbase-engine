@@ -82,7 +82,7 @@ export type Performance = Record<string, { buy: Tally; sell: Tally; bids: { cont
 export interface TradeRow {
   player_id: string;
   name: string;
-  kind: "buy" | "sell";
+  kind: "buy" | "sell" | "withdraw";
   amount: number;
   expected_gain: number;
   budget_after_plan: number | null;

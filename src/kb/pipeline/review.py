@@ -76,7 +76,13 @@ def review(s: Session) -> int:
                 m.Recommendation.player_id.is_not(None),
             )
         )
-    ) + list(s.scalars(select(m.TradeAction).where(m.TradeAction.status != "dropped")))
+    ) + list(
+        s.scalars(
+            select(m.TradeAction).where(
+                m.TradeAction.status != "dropped", m.TradeAction.kind != "withdraw"
+            )
+        )
+    )
     if not recs:
         return 0
     ids = {r.player_id for r in recs}

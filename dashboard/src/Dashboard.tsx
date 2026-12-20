@@ -251,7 +251,7 @@ function TradingPlan() {
             {rows.map((r) => (
               <li key={`${r.kind}-${r.player_id}`}>
                 <strong>
-                  {r.kind === "buy" ? "Bid on" : "Sell"} {r.name}
+                  {r.kind === "buy" ? "Bid on" : r.kind === "sell" ? "Sell" : "Withdraw bid on"} {r.name}
                 </strong>
                 <span>{money(r.amount)}</span>
                 <span className="muted">gain {money(r.expected_gain)}</span>
