@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <functional>
 #include <numeric>
 
 #include "kb/lineup.hpp"
@@ -130,21 +129,15 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
       sell_score.add(sell_gain(squad[sells[k]]));
     }
     const int kept = static_cast<int>(squad.size()) - n_sold;
-    std::vector<double> values;
     std::vector<LineupPlayer> everybody;  // for "how many can be on the pitch"
     bool has_keeper = false;
     for (std::size_t i = 0; i < squad.size(); ++i) {
       if (sold[i]) continue;
-      values.push_back(squad[i].value);
       everybody.push_back(as_player(squad[i], 1.0));
       has_keeper = has_keeper || squad[i].position == 1;
     }
     const int on_pitch =
         everybody.empty() ? 0 : static_cast<int>(best_lineup(everybody, formations).players.size());
-    std::sort(values.begin(), values.end(), std::greater<>());
-    double recoverable = 0.0;
-    const int surplus = std::max(0, kept - limits.min_squad_at_lock);
-    for (int i = 0; i < surplus && i < static_cast<int>(values.size()); ++i) recoverable += values[i];
 
     for (const auto& buy_pick : buy_sets) {
       const int n_bought = static_cast<int>(buy_pick.size());
@@ -155,11 +148,13 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
         bids += market[buys[k]].bid;
         gains.add(buy_gain(market[buys[k]]));
       }
-      const double debt = std::max(0.0, -(cash + proceeds - bids));
+      const double after = cash + proceeds - bids;
+      // close to the lock a bid may only be paid with money that is there
+      if (phase != Phase::kFree && n_bought > 0 && after < 0) continue;
+      const double debt = std::max(0.0, -after);
       double violation = 0.0;
       if (phase == Phase::kFree) {
-        const double allowed = std::min(recoverable, limits.max_debt_share * squad_value);
-        violation = std::max(0.0, debt - allowed);
+        violation = std::max(0.0, debt - limits.max_debt_share * squad_value);
       } else {
         std::vector<LineupPlayer> arriving = everybody;
         bool keeper = has_keeper;

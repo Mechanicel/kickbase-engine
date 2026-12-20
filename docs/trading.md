@@ -17,8 +17,8 @@ that moment means no points (Kickbase help, "Konto im Minus zum Anpfiff").
 
 | Time to the lock | What the planner does |
 |---|---|
-| more than 4 days (a normal week: Fri-Mon; the whole winter break) | trades for gain. Fewer than 11 is fine. Debt only if surplus players (beyond 11) can repay it, at most a third of the squad value |
-| 4 to 2 days (Tue, Wed) | filling the team comes first: bids on players for the missing positions, also without a gain, only offers that end before the lock; never sells below what can play now; budget >= 0 after all bids |
+| more than 4 days (a normal week: Fri-Mon; the whole winter break) | trades for gain. Fewer than 11 is fine. Debt up to a third of the squad value (our own cap), also without surplus players |
+| 4 to 2 days (Tue, Wed) | filling the team comes first: bids on players for the missing positions, also without a gain, only offers that end before the lock; never sells below what can play now; budget >= 0 after all bids; bids only with money that is there |
 | last 2 days | budget >= 0 beats everything (selling below 11 is allowed for that), then fill the team |
 
 - "Can play" counts positions (two goalkeepers are one player on the pitch). Budget assumes all bids win; a gap

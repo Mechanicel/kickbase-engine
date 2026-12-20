@@ -34,9 +34,18 @@ def test_buys_on_debt_when_the_debt_is_repairable_far_from_the_lock():
     )
 
 
-def test_no_debt_without_surplus_players():
+def test_far_from_the_lock_debt_needs_no_surplus_but_is_capped():
     plan = plan_trades(squad(11), [O("star", 15 * M, 0.10)], budget=0, days_to_lock=20)
-    assert plan.actions == []
+    assert [a.player_id for a in plan.actions] == ["star"] and plan.budget_after < 0
+    too_dear = plan_trades(
+        squad(11), [O("dear", 60 * M, 0.10)], budget=0, days_to_lock=20
+    )  # > 33 % of 110 M
+    assert too_dear.actions == []
+
+
+def test_close_to_the_lock_bids_are_only_paid_with_money_that_is_there():
+    plan = plan_trades(squad(10), [O("filler", 9 * M, 0.02)], budget=2 * M, days_to_lock=3)
+    assert plan.actions == []  # a gap, but no money for it and nothing may be sold
 
 
 def test_close_to_the_lock_the_budget_must_not_be_negative():
@@ -69,7 +78,8 @@ def test_respects_max_squad_and_open_bids():
     market = [O("a", 5 * M, 0.10), O("b", 5 * M, 0.09)]
     plan = plan_trades(squad(11), market, budget=100 * M, days_to_lock=20, limits=limits)
     assert [a.player_id for a in plan.actions] == ["a"]
-    tied = plan_trades(squad(11), market, budget=10 * M, reserved=10 * M, days_to_lock=20)
+    # money tied up in open bids: close to the lock nothing is bid that is not covered
+    tied = plan_trades(squad(11), market, budget=10 * M, reserved=10 * M, days_to_lock=3)
     assert tied.actions == []
 
 

@@ -108,7 +108,7 @@ def fieldable(holdings: list[Holding]) -> int:
 
 FREE, FILL, STRICT = 0, 1, 2
 PHASE_TEXT = {
-    FREE: "free trading, debt allowed if repairable",
+    FREE: "free trading, debt up to a third of the squad value",
     FILL: "filling the team for the matchday",
     STRICT: "last days: budget and team must be ready",
 }
@@ -216,17 +216,17 @@ def _search_python(
             kept = len(squad) - n_s
             keep_list = [h for h in squad if h.player_id not in sold_ids]
             on_pitch = fieldable(keep_list)  # the minimum is about players who can play, not heads
-            surplus = sorted((h.value for h in keep_list), reverse=True)
-            recoverable = sum(surplus[: max(0, kept - limits.min_squad_at_lock)])
             sell_score = sum(_sell_gain(h) for h in sold)
             for bought in subsets_b:
                 if kept + len(bought) > limits.max_squad:
                     continue
                 after = cash + proceeds - sum(o.bid for o in bought)
                 debt = max(0, -after)
+                # close to the lock a bid may only be paid with money that is there
+                if phase != FREE and bought and after < 0:
+                    continue
                 if phase == FREE:
-                    allowed = min(recoverable, limits.max_debt_share * squad_value)
-                    violation = max(0, debt - allowed)
+                    violation = max(0, debt - limits.max_debt_share * squad_value)
                 else:
                     arriving = [_as_holding(o) for o in bought if o.before_lock]
                     filled = fieldable(keep_list + arriving)
