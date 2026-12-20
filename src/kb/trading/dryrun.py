@@ -21,11 +21,24 @@ from kb.pipeline.forecast import (
     plan_bids,
 )
 from kb.storage import models as m
-from kb.trading.planner import Action, Holding, Limits, Offer, Plan, plan_trades
+from kb.trading.planner import (
+    FREE,
+    Action,
+    Holding,
+    Limits,
+    Offer,
+    Plan,
+    phase_of,
+    plan_trades,
+)
+from kb.trading.upgrades import cover, replaced_sales, upgrade_bids
 
 BUDGET_STALE_AFTER = timedelta(hours=36)
 # an open bid is only given up for something that is expected to earn clearly more than this
 KEEP_BONUS = 100_000
+SWAP_DAYS = 7  # a won upgrade bid is followed up (sale of the replaced player) this long
+# a bid that needs the sale of the replaced player must end this long before the lock (two runs)
+DEBT_MARGIN = timedelta(hours=24)
 
 
 def next_lock(s: Session, now: datetime) -> datetime | None:
@@ -109,6 +122,17 @@ def build_plan(
     owned = {h.player_id for h in squad}
 
     pending = open_bids(s, manager_id, now)
+    swaps = upgrade_rows(s, manager_id, now)
+    # upgrade bids earn no money, the planner must not judge (and withdraw) them
+    upgrade_open = {new: pending.pop(new) for new, _ in swaps if new in pending}
+    # what the promised sales of the replaced players will bring
+    held = {h.player_id: h for h in squad}
+    covers = {
+        new: cover(held[d["replaces"]])
+        for new, d in swaps
+        if new in upgrade_open and d["replaces"] in held
+    }
+    upgrade_reserved = sum(max(0, bid - covers.get(new, 0)) for new, bid in upgrade_open.items())
     at = s.scalar(select(func.max(m.MarketListing.fetched_at)))
     listings = []
     if at is not None:
@@ -118,6 +142,7 @@ def build_plan(
                 not p
                 or p.status != 0  # not fit: never bid; an open bid on this player is withdrawn
                 or ls.player_id in owned
+                or ls.player_id in upgrade_open
                 or ls.expires_at <= now
             ):
                 continue
@@ -166,18 +191,76 @@ def build_plan(
         squad,
         offers,
         budget=budget_row.budget,
-        reserved=sum(unlisted.values()),
+        reserved=sum(unlisted.values()) + upgrade_reserved,
         days_to_lock=days,
         limits=limits,
     )
     info = {
         "budget": budget_row.budget,
-        "reserved": sum(unlisted.values()),
+        # money left if every open bid wins and nothing is sold
+        "cash": budget_row.budget - sum(unlisted.values()) - sum(upgrade_open.values()),
+        "covered": sum(covers.values()),
+        "debt_deadline": lock - DEBT_MARGIN if lock else None,
+        "squad": squad,
+        "offers": offers,
+        "phase": phase_of(days, limits),
+        "swaps": swaps,
+        "upgrade_open": upgrade_open,
+        "unfit": {pid for pid in upgrade_open if pid in players and players[pid].status != 0},
         "open_bids": {pid: amount for pid, amount in pending.items() if pid not in unlisted},
         "budget_stale": now - budget_row.fetched_at > BUDGET_STALE_AFTER,
         "next_lock": lock.isoformat() if lock else None,
     }
     return plan, info
+
+
+def upgrade_rows(s: Session, manager_id: str, now: datetime) -> list[tuple[str, dict]]:
+    """(new player, details) of upgrade bids that were sent in the last days."""
+    rows = s.execute(
+        select(m.TradeAction.player_id, m.TradeAction.details)
+        .where(
+            m.TradeAction.manager_id == manager_id,
+            m.TradeAction.kind == "buy",
+            m.TradeAction.status.in_(["sending", "done", "unknown"]),
+            m.TradeAction.day >= now.date() - timedelta(days=SWAP_DAYS),
+        )
+        .order_by(m.TradeAction.id)
+    )
+    return [(pid, d) for pid, d in rows if d.get("replaces")]
+
+
+def upgrade_actions(info: dict, plan: Plan, actions: list[Action], limits: Limits) -> list[Action]:
+    """Swaps shortly before the matchday: bid first, sell only once the new player is there."""
+    swaps, running = info["swaps"], info["upgrade_open"]
+    # a player whose sale is promised to an open upgrade bid is sold once, by that swap
+    promised = {d["replaces"] for new, d in swaps if new in running}
+    actions = [a for a in actions if not (a.kind == "sell" and a.player_id in promised)]
+    sold = {a.player_id for a in actions if a.kind == "sell"}
+    squad = [h for h in info["squad"] if h.player_id not in sold]
+    pairs = [(new, d["replaces"]) for new, d in swaps]
+    extra = replaced_sales(squad, pairs, limits=limits)
+    # open upgrade bids stay (or are withdrawn if the player is not fit any more)
+    extra += [Action("withdraw", pid, pid, running[pid], 0.0) for pid in info["unfit"]]
+    if info["phase"] == FREE:
+        return actions + extra
+    gone = promised | {a.player_id for a in extra if a.kind == "sell"}
+    current = [h for h in squad if h.player_id not in gone]
+    current += [  # as if the open upgrade bids had won
+        Holding(new, new, d["position"], d["price"], 0.0, d["points"])
+        for new, d in swaps
+        if new in running and new not in info["unfit"] and "position" in d
+    ]
+    extra += upgrade_bids(
+        current,
+        info["offers"],
+        cash=info["cash"] - sum(a.amount for a in plan.actions if a.kind == "buy"),
+        covered=info["covered"],
+        open_upgrades=len(running),
+        taken={a.player_id for a in plan.actions} | set(info["open_bids"]) | {n for n, _ in swaps},
+        limits=limits,
+        debt_deadline=info["debt_deadline"],
+    )
+    return actions + extra
 
 
 def drop_unplanned(s: Session, manager_id: str, keep: set[tuple[str, str]]) -> None:
@@ -219,11 +302,12 @@ def run_dry_run(
             for pid, amount in info["open_bids"].items()
             if pid not in wanted
         ]
+        actions = upgrade_actions(info, plan, actions, limits)
         for a in actions:
             details = {
+                "budget_after_plan": plan.budget_after,
                 **a.details,
                 "as_of": value_days[a.player_id].isoformat() if a.player_id in value_days else None,
-                "budget_after_plan": plan.budget_after,
                 "budget_stale": info["budget_stale"],
                 "note": plan.note,
                 "planned_at": now.isoformat(),

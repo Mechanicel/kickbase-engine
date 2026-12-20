@@ -39,6 +39,19 @@ Limit: the engine only runs at 8:05, 13:05, 18:05 and 22:30; an offer that ends 
 A "buy only from the second day of a trend" rule was backtested and not adopted: only 1.5 % of the buy signals come
 on day one, and those were on average the most profitable.
 
+## Swapping for points (`kb/trading/upgrades.py`)
+In the last 4 days before a lock the engine also swaps a player for a clearly better one:
+- It bids only if the best eleven gains at least 20 expected points (our own threshold) and exactly
+  one player drops out of it. At most 2 such bids are open at a time.
+- The replaced player is sold only once the new one is in the squad, is not needed in the best
+  eleven and the team stays complete. If the bid loses, nothing is sold.
+- The bid may push the budget below zero if 95% of the replaced player's value covers the gap and
+  the offer ends at least 24 hours before the lock, so that two runs remain for the sale. A sale
+  covers one bid only. If the sale cannot happen (the old player is needed after all), the strict
+  phase of the planner brings the budget back above zero.
+- While such a bid is open the planner does not sell the promised player and sees only the
+  uncovered part of the bid as tied up.
+
 ## Assumptions that are not confirmed
 
 - A negative budget at kickoff means no points (only a newspaper source, no official page found).
