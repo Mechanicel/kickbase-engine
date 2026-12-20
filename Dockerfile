@@ -19,6 +19,13 @@ COPY kernel ./kernel
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
+# Tests (docker compose run --rm test): the build stage plus dev tools and the tests.
+FROM build AS test
+COPY alembic.ini ./
+COPY tests ./tests
+RUN uv sync --frozen --dev --no-editable
+CMD ["uv", "run", "--no-sync", "pytest", "-q"]
+
 # Stage 2: runtime image with only the finished environment (no compiler).
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 TZ=Europe/Berlin PATH="/app/.venv/bin:$PATH"

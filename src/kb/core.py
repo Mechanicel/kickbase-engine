@@ -1,26 +1,25 @@
-"""Access to the C++ kernel (`_kbcore`).
+"""The C++ kernel (`_kbcore`): all computations (baselines, lineup, trade search) live there.
 
-The computations run in C++ wherever the module is built (Docker image, CI). The Python versions
-stay as the reference: they are used where there is no compiler (local development) and the parity
-tests compare both. `KB_KERNEL=python` forces the Python version.
+It is built by the Docker image and in CI. Without it (e.g. a Windows machine without a compiler)
+the rest of the code still imports; calling a computation raises. Run the tests with
+`docker compose run --rm test`.
 """
 
 from __future__ import annotations
 
-import os
-
 try:
     import _kbcore
-except ImportError:  # kernel not built
+except ImportError:  # not built on this machine
     _kbcore = None
 
 
 def kernel():
-    """The kernel module, or None if the Python implementation is to be used."""
-    return None if os.environ.get("KB_KERNEL") == "python" else _kbcore
+    if _kbcore is None:
+        raise RuntimeError(
+            "C++ kernel not built; use `docker compose run --rm test` or the Docker image"
+        )
+    return _kbcore
 
 
 def kernel_version() -> str:
-    if _kbcore is None:
-        raise RuntimeError("C++ kernel not built; install the package (uv pip install .)")
-    return _kbcore.version()
+    return kernel().version()

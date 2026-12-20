@@ -17,7 +17,6 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       KB_TEST_PG_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/postgres
-      KB_REQUIRE_KERNEL: "1"  # the C++ kernel must be built, parity tests must run
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5

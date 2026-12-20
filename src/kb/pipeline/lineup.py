@@ -34,11 +34,6 @@ class Lineup:
     total: float
 
 
-def _counts(formation: str) -> tuple[int, int, int]:
-    d, m, f = (int(x) for x in formation.split("-"))
-    return d, m, f
-
-
 def formation_of(players: list[LineupPlayer]) -> str:
     """Formation string of a (possibly incomplete) set of players, e.g. '4-4-2'."""
     c = Counter(p.position for p in players)
@@ -46,52 +41,13 @@ def formation_of(players: list[LineupPlayer]) -> str:
 
 
 def best_lineup(squad: list[LineupPlayer], formations: list[str] | None = None) -> Lineup:
-    """Best lineup for the squad.
+    """Best lineup for the squad (C++: kernel/src/lineup.cpp).
 
-    Formations that the squad can fill completely always win over formations with empty slots (a
-    player with negative expected points is still fielded rather than leaving a slot open). Only if
-    the squad is too small for every formation, free slots stay empty.
-
-    Ties are decided in favour of players who are already in the lineup and of the current formation,
-    so the suggestion does not change for no reason."""
-    if (k := core.kernel()) is not None:
-        rows = [(p.position, p.expected, p.current_slot is not None, p.name) for p in squad]
-        formation, chosen, total = k.best_lineup(rows, formations or FORMATIONS)
-        return Lineup(formation, [squad[i] for i in chosen], total)
-    cur = formation_of([p for p in squad if p.current_slot is not None])
-
-    def ranked(pos: int) -> list[LineupPlayer]:
-        return sorted(
-            (p for p in squad if p.position == pos),
-            key=lambda p: (-p.expected, p.current_slot is None, p.name),
-        )
-
-    by_pos = {pos: ranked(pos) for pos in (GK, DEF, MID, FWD)}
-    options = formations or FORMATIONS
-    fillable = [
-        f
-        for f in options
-        if len(by_pos[GK]) >= 1
-        and len(by_pos[DEF]) >= _counts(f)[0]
-        and len(by_pos[MID]) >= _counts(f)[1]
-        and len(by_pos[FWD]) >= _counts(f)[2]
-    ]
-    best: Lineup | None = None
-    for f in fillable or options:
-        d, m, fw = _counts(f)
-        chosen = by_pos[GK][:1] + by_pos[DEF][:d] + by_pos[MID][:m] + by_pos[FWD][:fw]
-        total = sum(p.expected for p in chosen)
-        better = best is None or total > best.total + 1e-9
-        tie_cur = (
-            best is not None
-            and abs(total - best.total) <= 1e-9
-            and f == cur
-            and best.formation != cur
-        )
-        if better or tie_cur:
-            best = Lineup(f, chosen, total)
-    assert best is not None
-    return best
+    Formations the squad can fill completely win over formations with empty slots; ties are decided
+    in favour of the players and formation already set."""
+    rows = [(p.position, p.expected, p.current_slot is not None, p.name) for p in squad]
+    formation, chosen, total = core.kernel().best_lineup(rows, formations or FORMATIONS)
+    return Lineup(formation, [squad[i] for i in chosen], total)
 
 
 def current_lineup(squad: list[LineupPlayer]) -> Lineup | None:

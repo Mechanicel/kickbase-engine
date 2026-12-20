@@ -52,5 +52,17 @@ services:
       db:
         condition: service_healthy
 
+  # Runs the test suite with the C++ kernel: docker compose run --rm --build test
+  test:
+    profiles: [test]
+    build:
+      context: .
+      target: test
+    environment:
+      KB_TEST_PG_ADMIN_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/postgres
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:

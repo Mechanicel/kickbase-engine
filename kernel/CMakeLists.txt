@@ -14,7 +14,7 @@ option(KB_SANITIZE "Enable AddressSanitizer and UBSan" OFF)
 add_library(kbcore STATIC src/version.cpp src/baselines.cpp src/lineup.cpp src/planner.cpp)
 target_include_directories(kbcore PUBLIC include)
 target_compile_options(kbcore PRIVATE -Wall -Wextra -Wpedantic)
-# No fused multiply-add: the kernel must round like the Python reference on every CPU.
+# No fused multiply-add: results must not depend on the CPU the kernel is built for.
 target_compile_options(kbcore PRIVATE -ffp-contract=off)
 if(KB_SANITIZE)
   target_compile_options(kbcore PUBLIC -fsanitize=address,undefined -fno-omit-frame-pointer)

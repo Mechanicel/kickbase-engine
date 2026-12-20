@@ -3,8 +3,7 @@
 
 namespace kb {
 
-// Compensated (Neumaier) summation, the same as Python 3.12's sum() for floats. Using it keeps the
-// kernel's totals bit-identical to the Python reference, so ties are decided the same way.
+// Compensated (Neumaier) summation: rounding errors of long float sums do not add up.
 class Sum {
  public:
   void add(double x) {
