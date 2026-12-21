@@ -25,7 +25,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 **Jobs**
 - [x] CLI `kb run collect`, `kb worker` (APScheduler)
 - [x] `collect_daily` 22:30 Europe/Berlin (checks whether values were updated, otherwise retries)
-- [x] `collect_market` 3 times a day
+- [x] `collect_market` 3 times a day; players new on the market are loaded and forecast right away
 - [x] `collect_matchday` daily 07:00, runs only if a game kicked off 3 to 36 h ago
 
 **Kernel scaffold**

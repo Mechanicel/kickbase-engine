@@ -154,10 +154,19 @@ def build_features(s: Session, now: datetime | None = None) -> int:
     return len(rows)
 
 
-def predict(s: Session, now: datetime | None = None) -> int:
+def predict(s: Session, now: datetime | None = None, *, only_missing: bool = False) -> int:
+    """Write the forecasts. `only_missing`: only for players without a forecast for their newest
+    market value (players loaded during the day); the others keep the one from the main run."""
     now = now or datetime.now(UTC)
     rows = []
     states = load_states(s, now)
+    if only_missing:
+        done = latest_value_days(s)
+        states = {
+            pid: st_ for pid, st_ in states.items() if pid not in done or done[pid] < st_.last_day
+        }
+        if not states:
+            return 0
     players = list(s.scalars(select(m.Player)))
     by_fixture = forecast_points(
         cases_at(

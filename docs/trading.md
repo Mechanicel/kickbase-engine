@@ -35,6 +35,8 @@ withdrawn bid is not placed again the same day. Bids changed or placed by hand i
 money in any open offer of ours (as the market shows it) counts as tied up.
 
 Limit: the engine only runs at 8:05, 13:05, 18:05 and 22:30; an offer that ends in between cannot be reacted to.
+Players that are new on the market get their history and a forecast in the next of these runs (at most 15
+players per run, three requests each), not only in the evening.
 
 A "buy only from the second day of a trend" rule was backtested and not adopted: only 1.5 % of the buy signals come
 on day one, and those were on average the most profitable.

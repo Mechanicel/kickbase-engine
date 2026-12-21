@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from kb.collectors.kickbase_client import KickbaseClient
@@ -22,6 +22,55 @@ from kb.collectors.models import (
 from kb.storage import models, repo
 
 log = logging.getLogger(__name__)
+
+# Players that are new on the market are loaded during the day, three requests each
+MAX_NEW_PLAYERS_PER_RUN = 15
+
+
+def collect_player(
+    client: KickbaseClient,
+    factory: sessionmaker[Session],
+    player_id: str,
+    day,
+    *,
+    history_days: int = 92,
+) -> None:
+    """Market value history, games and details of one player."""
+    hist = MarketValueHistory.parse(client.market_value_history(player_id, history_days))
+    perf = PlayerPerformance.model_validate(client.performance(player_id))
+    details = PlayerDetails.model_validate(client.player(player_id))
+    with factory.begin() as s:
+        repo.save_market_value_history(s, player_id, hist)
+        repo.save_performance(s, player_id, perf)
+        repo.save_player_details(s, details, day)
+    log.info("Player %s stored", player_id)
+
+
+def players_without_values(s: Session, player_ids: set[str], today: date) -> list[str]:
+    """Players whose market values are missing or end before the newest day we have: they are
+    new since the last full run and cannot be forecast yet.
+
+    Players already loaded today are left alone: for a few players the history of Kickbase ends a
+    day early, loading them again would not change that."""
+    if not player_ids:
+        return []
+    loaded_today = set(
+        s.scalars(
+            select(models.PlayerDaily.player_id).where(
+                models.PlayerDaily.day == today, models.PlayerDaily.player_id.in_(player_ids)
+            )
+        )
+    )
+    player_ids = player_ids - loaded_today
+    newest = s.scalar(select(func.max(models.MarketValueDaily.day)))
+    latest = dict(
+        s.execute(
+            select(models.MarketValueDaily.player_id, func.max(models.MarketValueDaily.day))
+            .where(models.MarketValueDaily.player_id.in_(player_ids))
+            .group_by(models.MarketValueDaily.player_id)
+        ).all()
+    )
+    return sorted(p for p in player_ids if newest is None or latest.get(p, date.min) < newest)
 
 
 def collect_daily(
@@ -47,14 +96,7 @@ def collect_daily(
         player_ids |= {p.player_id for p in squad.players}
 
     for pid in sorted(player_ids):
-        hist = MarketValueHistory.parse(client.market_value_history(pid, history_days))
-        perf = PlayerPerformance.model_validate(client.performance(pid))
-        details = PlayerDetails.model_validate(client.player(pid))
-        with factory.begin() as s:
-            repo.save_market_value_history(s, pid, hist)
-            repo.save_performance(s, pid, perf)
-            repo.save_player_details(s, details, today)
-        log.info("Player %s stored", pid)
+        collect_player(client, factory, pid, today, history_days=history_days)
     activities = collect_activities(client, factory)
     return {
         "activities": activities,
@@ -105,7 +147,10 @@ def backfill_history(
 
 
 def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> dict:
-    """Light run (several times a day): market, budget and the squads of the tool's users."""
+    """Light run (several times a day): market, budget and the squads of the tool's users.
+
+    Players that appeared since the last full run get their history loaded right away, so that
+    an offer can be judged before the evening."""
     now = datetime.now(UTC)
     market = Market.model_validate(client.market())
     budget = Budget.model_validate(client.budget())
@@ -116,12 +161,27 @@ def collect_market(client: KickbaseClient, factory: sessionmaker[Session]) -> di
         repo.save_budget(s, budget, now, my_id)
         # squads of the tool's users: their own trades must be known before the next plan
         managers = sorted(set(s.scalars(select(models.AppUser.manager_id))) | {my_id})
+    wanted = {i.player_id for i in market.items}
     for manager_id in managers:
         squad = Squad.model_validate(client.squad(manager_id))
         with factory.begin() as s:
             repo.save_squad(s, squad, now.date())
+        wanted |= {p.player_id for p in squad.players}
+    with factory() as s:
+        new = players_without_values(s, wanted, now.date())
+    if len(new) > MAX_NEW_PLAYERS_PER_RUN:
+        log.warning("%d new players, loading %d now", len(new), MAX_NEW_PLAYERS_PER_RUN)
+        on_market = [i.player_id for i in sorted(market.items, key=lambda i: i.expires_in_s)]
+        new.sort(key=lambda p: on_market.index(p) if p in on_market else len(on_market))
+    for pid in new[:MAX_NEW_PLAYERS_PER_RUN]:  # offers that end first come first
+        collect_player(client, factory, pid, now.date())
     activities = collect_activities(client, factory, max_pages=2)
-    return {"market_players": len(market.items), "budget": budget.budget, "activities": activities}
+    return {
+        "market_players": len(market.items),
+        "budget": budget.budget,
+        "new_players": min(len(new), MAX_NEW_PLAYERS_PER_RUN),
+        "activities": activities,
+    }
 
 
 def values_updated(market: Market, *, now: datetime | None = None) -> bool:

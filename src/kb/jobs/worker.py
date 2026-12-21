@@ -13,7 +13,7 @@ from kb.collectors.models import Market
 from kb.pipeline.budgets import refresh_user_budgets
 from kb.pipeline.collect import collect_daily, collect_market, collect_matchday, values_updated
 from kb.pipeline.events import load_match_events
-from kb.pipeline.forecast import recommend, run_forecasts
+from kb.pipeline.forecast import predict, recommend, run_forecasts
 from kb.settings import load_settings
 from kb.storage.db import make_session_factory
 from kb.storage.raw import raw_hook
@@ -85,6 +85,9 @@ def job_collect_market() -> None:
     with _client(factory) as client:
         log.info("collect_market: %s", collect_market(client, factory))
     try:  # the market changed: refresh the recommendations (database only)
+        with factory.begin() as s:
+            if added := predict(s, only_missing=True):
+                log.info("forecasts for new players: %d", added)
         with factory.begin() as s:
             log.info("recommend: %s", recommend(s))
         with factory.begin() as s:
