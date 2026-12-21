@@ -43,6 +43,24 @@ TEST_CASE("planner sells a falling player and nothing else") {
   REQUIRE(result.feasible);
 }
 
+TEST_CASE("planner: a bid replaces a sold player only if its position helps") {
+  // goalkeeper, 4 defenders, 3 midfielders, 3 forwards: exactly eleven; one midfielder is falling
+  std::vector<kb::Holding> squad{{1, 1e7, 0.02, 50, "gk"}};
+  const int positions[] = {2, 2, 2, 2, 3, 3, 3, 4, 4, 4};
+  for (int p : positions) squad.push_back({p, 1e7, 0.02, 50, "p"});
+  squad[5].pred3 = -0.035;  // avoids a loss of 350k; a replacement costs 0.03 * 10M = 300k
+  const kb::Limits limits{11, 16, 0.33, 1e5, 1e4, 0.8, 0.03, 12, 8};
+  const auto plan = [&](int position) {
+    const std::vector<kb::Offer> market{{position, 5e6, 5.1e6, 0.10, 50, "rising"}};
+    return kb::search_trades(squad, market, 5e7, kb::Phase::kFree, false, limits, kFormations);
+  };
+  // a forward does not fill the gap in midfield: selling would cost a full replacement
+  REQUIRE(plan(4).sells.empty());
+  REQUIRE(plan(4).buys == std::vector<int>{0});
+  // a midfielder does, with 80 %: 350k - 100k - 0.2 * 300k > 0
+  REQUIRE(plan(3).sells == std::vector<int>{5});
+}
+
 TEST_CASE("team strengths and fixture outlook follow the results") {
   const kb::PointsParams params;
   // team 0 beats team 1 3:0 twice, home and away

@@ -165,3 +165,29 @@ def test_an_injured_goalkeeper_is_no_goalkeeper():
     keeper = O("gk2", 2 * M, -0.01, pos=1)
     plan = plan_trades(s, [keeper], budget=20 * M, days_to_lock=3)
     assert [a.player_id for a in plan.actions] == ["gk2"]
+
+
+def eleven_with_a_falling_midfielder():
+    positions = [2, 2, 2, 2, 3, 3, 3, 4, 4, 4]
+    players = [H("gk", 10 * M, 0.02, pos=1)]
+    players += [H(f"p{i}", 10 * M, 0.02, pos=p) for i, p in enumerate(positions)]
+    players[5] = H("falling", 10 * M, -0.035, pos=3)  # avoids 350k; a replacement costs 300k
+    return players
+
+
+def test_a_bid_replaces_a_sold_player_only_if_its_position_helps():
+    s = eleven_with_a_falling_midfielder()
+    forward = plan_trades(s, [O("fwd", 5 * M, 0.10, pos=4)], budget=50 * M, days_to_lock=20)
+    assert [(a.kind, a.player_id) for a in forward.actions] == [("buy", "fwd")]
+    midfielder = plan_trades(s, [O("mid", 5 * M, 0.10, pos=3)], budget=50 * M, days_to_lock=20)
+    assert {(a.kind, a.player_id) for a in midfielder.actions} == {
+        ("sell", "falling"),
+        ("buy", "mid"),
+    }
+
+
+def test_a_bid_that_may_lose_does_not_fully_replace_a_sold_player():
+    s = eleven_with_a_falling_midfielder()
+    s[5] = H("falling", 10 * M, -0.015, pos=3)  # avoids only 150k: 150k - 100k < 0.2 * 300k
+    plan = plan_trades(s, [O("mid", 5 * M, 0.10, pos=3)], budget=50 * M, days_to_lock=20)
+    assert [(a.kind, a.player_id) for a in plan.actions] == [("buy", "mid")]

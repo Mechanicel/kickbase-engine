@@ -154,19 +154,24 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
       // close to the lock a bid may only be paid with money that is there
       if (phase != Phase::kFree && n_bought > 0 && after < 0) continue;
       const double debt = std::max(0.0, -after);
-      double violation = 0.0;
-      if (phase == Phase::kFree) {
-        violation = std::max(0.0, debt - limits.max_debt_share * squad_value);
-      } else {
+      // how many can be on the pitch if every bid of this set that ends in time wins
+      int pitch_if_won = on_pitch;
+      bool keeper = has_keeper;
+      if (phase != Phase::kFree || (n_bought > 0 && on_pitch < limits.min_squad_at_lock)) {
         std::vector<LineupPlayer> arriving = everybody;
-        bool keeper = has_keeper;
         for (int k : buy_pick) {
           const Offer& o = market[buys[k]];
           if (!o.before_lock) continue;
           arriving.push_back({o.position, 1.0, false, o.name});
           keeper = keeper || o.position == 1;
         }
-        int missing = std::max(0, limits.min_squad_at_lock - pitch_count(arriving));
+        pitch_if_won = pitch_count(arriving);
+      }
+      double violation = 0.0;
+      if (phase == Phase::kFree) {
+        violation = std::max(0.0, debt - limits.max_debt_share * squad_value);
+      } else {
+        int missing = std::max(0, limits.min_squad_at_lock - pitch_if_won);
         missing += keeper ? 0 : 1;
         violation = debt + missing * 1e9;
         if (phase == Phase::kStrict) {  // a negative budget costs the whole matchday
@@ -177,7 +182,11 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
       }
       double score = sell_score.value() + gains.value();
       score -= limits.min_gain_per_action * (n_sold + n_bought);
-      score -= replacement * std::max(0, limits.min_squad_at_lock - on_pitch - n_bought);
+      // a gap has to be filled before the lock, which costs a premium. A bid counts as the
+      // replacement only if its position helps, and only with its chance of winning
+      const double expected_on_pitch =
+          on_pitch + limits.bid_win_probability * (pitch_if_won - on_pitch);
+      score -= replacement * std::max(0.0, limits.min_squad_at_lock - expected_on_pitch);
       if (points_count) {
         std::vector<LineupPlayer> players;
         for (std::size_t i = 0; i < squad.size(); ++i) {

@@ -8,7 +8,8 @@ appended to `trade_action` (never replaced) and scored later like the recommenda
 A knapsack problem with side conditions. The candidates are pre-filtered (up to 12 sales and 8 bids) and every
 combination is tried, so the result is exact. Score = loss avoided by sales + expected gain of bids
 (x probability that the bid wins) + lineup points (only within 4 days of the matchday) - 100k per action - cost
-of buying again if the squad drops below 11.
+of buying again if the squad drops below 11. A bid in the same plan counts as the replacement only if its
+position raises the number of players that can be on the pitch, and only with its chance of winning (80 %).
 
 ## Rules it follows (phases before the next lock)
 
