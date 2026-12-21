@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from kb.pipeline.baselines import Game, daily_returns, points_forecast
+from kb.pipeline.points import TeamGame, TeamResult, cases_at, forecast_points
 from kb.storage import models as m
 
 
@@ -102,6 +103,57 @@ def backtest_points(games: dict[str, list[Game]], *, now) -> dict:
         "mae": st.mean(ae),
         "mae_last_game": st.mean(ae_last),
         "mae_career_mean": st.mean(ae_mean),
+    }
+
+
+def backtest_points_fixture(
+    games: dict[str, list[TeamGame]],
+    results: list[TeamResult],
+    positions: dict[str, int],
+    current_team: dict[str, str | None],
+    *,
+    first_matchday: int = 5,
+) -> dict:
+    """The newest season, matchday by matchday: both rules forecast every player's game from what
+    was known before the matchday's first kickoff. Actual = points scored, 0 if the player did not
+    play. Early matchdays are left out because the season average does not exist yet."""
+    finished = [g for gl in games.values() for g in gl if g.finished]
+    if not finished:
+        return {"n": 0}
+    season = max(g.season for g in finished)
+    starts: dict[int, object] = {}
+    for g in finished:
+        if g.season == season and (g.matchday not in starts or g.kickoff < starts[g.matchday]):
+            starts[g.matchday] = g.kickoff
+    err_rule, err_new, better = [], [], 0
+    days = sorted(d for d in starts if d >= first_matchday)
+    for day in days:
+        cases = [
+            c
+            for c in cases_at(games, positions, current_team, starts[day])
+            if c.coming.season == season and c.coming.matchday == day and c.coming.finished
+            if c.past and c.team_id is not None
+        ]
+        new = forecast_points(cases, results)
+        a, b = [], []
+        for c in cases:
+            actual = float(c.coming.points or 0)
+            old = points_forecast([Game(g.kickoff, g.points) for g in c.past], n=5)
+            a.append(abs(old - actual))
+            b.append(abs(new[c.player_id].value - actual))
+        if a:
+            better += st.mean(b) < st.mean(a)
+            err_rule += a
+            err_new += b
+    if not err_rule:
+        return {"n": 0}
+    return {
+        "season": season,
+        "n": len(err_rule),
+        "matchdays": len(days),
+        "mae_last5_rule": st.mean(err_rule),
+        "mae_fixture_rule": st.mean(err_new),
+        "fixture_rule_better_on_matchdays": better,
     }
 
 

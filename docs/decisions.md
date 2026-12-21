@@ -19,4 +19,5 @@
 | Backups | none, by decision of the owner |
 | Trading plan | dry run only; exact search over sale and buy combinations (knapsack); number of actions is whatever pays off (each at least 100k); debt allowed until the next matchday if repairable, budget >= 0 and 11 players at the lock; rebuying costs are charged when the squad falls below 11 |
 | Automatic trading | owner decided for full automation with a per-user switch although the terms forbid it; risk accepted per user in the UI; without the switch only recommendations |
+| Points forecast | season average x play share, shifted by the opponent (`points-fixture-v1`); beat the last-5 rule on all 9 tested matchdays; per-player point events added nothing, see docs/points-forecast.md |
 | Kernel | the computations (baselines, lineup, trade search) exist only in C++ (owner's decision); tests run in Docker and CI. Measured on a large case: trade search 33 s in the former Python version, 1.7 s in C++ |

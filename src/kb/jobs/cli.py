@@ -153,11 +153,14 @@ def run_evaluate() -> None:
     """Backtest the baselines on the stored history and check the live forecasts."""
     from datetime import UTC, datetime
 
+    from sqlalchemy import select
     from sqlalchemy.orm import Session
 
     from kb.pipeline import evaluate as ev
     from kb.pipeline.baselines import MV_DECAY, MV_WINDOW, momentum_forecast
     from kb.pipeline.forecast import live_quality
+    from kb.pipeline.points import load_games, load_results
+    from kb.storage import models
     from kb.storage.db import make_engine
 
     with Session(make_engine()) as s:
@@ -172,6 +175,14 @@ def run_evaluate() -> None:
             )
             typer.echo(f"market value, {h} day(s): {r}")
         typer.echo(f"points next game: {ev.backtest_points(games, now=datetime.now(UTC))}")
+        players = list(s.scalars(select(models.Player)))
+        versus = ev.backtest_points_fixture(
+            load_games(s),
+            load_results(s),
+            {p.id: p.position for p in players},
+            {p.id: p.team_id for p in players},
+        )
+        typer.echo(f"points, last-5 rule vs. fixture rule: {versus}")
         typer.echo(f"live: {live_quality(s)}")
         typer.echo(f"bid premiums: {ev.bid_premiums(s)}")
         typer.echo(f"market by price class: {ev.market_study(s, now=datetime.now(UTC))}")

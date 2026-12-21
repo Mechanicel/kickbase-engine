@@ -10,7 +10,8 @@ and the eleven players with the most expected points, next to the lineup the man
 - Allowed formations: 3-4-3, 3-5-2, 4-3-3, 4-4-2, 4-5-1, 5-3-2, 5-4-1. Kickbase does not document them. 4-4-2,
   3-5-2 and 5-4-1 were seen in this league; the other four are the classic Kickbase list (assumption,
   configurable in `FORMATIONS`).
-- Expected points of a player = the points baseline (mean of the last 5 games played x share of games played).
+- Expected points of a player = the points forecast (season average x share of games played, shifted by the
+  opponent; `docs/points-forecast.md`).
   Injured players (status other than 0) and players without a game count as 0. Points can be negative.
 - Because points add up and positions are filled independently, the best lineup per formation is the top
   players per position; the best formation is the one with the highest sum. Plain sorting is enough

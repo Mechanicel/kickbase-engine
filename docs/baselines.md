@@ -31,6 +31,9 @@ Limits: a single year; a trend reversal is not predicted by this rule.
 
 ## Points
 
+Since 2026-12-21 the lineup and the planner use the forecast in `docs/points-forecast.md`. The rule below is
+still computed and stored for comparison.
+
 Forecast for the next game = mean points of the games played among the last 5, times the share of those 5
 team games the player played in.
 

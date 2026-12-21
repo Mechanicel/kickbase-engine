@@ -11,7 +11,8 @@ option(KB_BUILD_BENCH "Build the kbcore-bench CLI" ON)
 option(KB_SANITIZE "Enable AddressSanitizer and UBSan" OFF)
 
 # Pure computation library: no network, no DB, no files.
-add_library(kbcore STATIC src/version.cpp src/baselines.cpp src/lineup.cpp src/planner.cpp)
+add_library(kbcore STATIC src/version.cpp src/baselines.cpp src/lineup.cpp src/planner.cpp
+            src/points.cpp)
 target_include_directories(kbcore PUBLIC include)
 target_compile_options(kbcore PRIVATE -Wall -Wextra -Wpedantic)
 # No fused multiply-add: results must not depend on the CPU the kernel is built for.

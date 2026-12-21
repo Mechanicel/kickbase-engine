@@ -28,6 +28,13 @@ from kb.pipeline.baselines import (
 )
 from kb.pipeline.evaluate import bid_premiums
 from kb.pipeline.lineup import LineupPlayer, best_lineup, current_lineup
+from kb.pipeline.points import (
+    MODEL_POINTS_FIXTURE,
+    cases_at,
+    forecast_points,
+    load_games,
+    load_results,
+)
 from kb.pipeline.review import review
 from kb.storage import models as m
 
@@ -35,6 +42,8 @@ log = logging.getLogger(__name__)
 
 TARGET_MV = "market_value_pct"
 TARGET_POINTS = "points_next_game"
+# The forecast the lineup and the planner use. The old rule is still stored, for comparison.
+POINTS_IN_USE = MODEL_POINTS_FIXTURE
 BUY_MIN_PCT = 0.02  # recommend buying if the 3-day forecast is at least +2 %
 SELL_MAX_PCT = -0.02  # recommend selling if the 3-day forecast is at most -2 %
 MAX_BUYS = 5
@@ -148,7 +157,18 @@ def build_features(s: Session, now: datetime | None = None) -> int:
 def predict(s: Session, now: datetime | None = None) -> int:
     now = now or datetime.now(UTC)
     rows = []
-    for pid, st_ in load_states(s, now).items():
+    states = load_states(s, now)
+    players = list(s.scalars(select(m.Player)))
+    by_fixture = forecast_points(
+        cases_at(
+            load_games(s),
+            {p.id: p.position for p in players},
+            {p.id: p.team_id for p in players},
+            now,
+        ),
+        load_results(s),
+    )
+    for pid, st_ in states.items():
         for h in (1, 3):
             rows.append(
                 {
@@ -174,6 +194,17 @@ def predict(s: Session, now: datetime | None = None) -> int:
                     "value": points_forecast(st_.past_games, n=5),
                 }
             )
+            if pid in by_fixture:
+                rows.append(
+                    {
+                        "model_version": MODEL_POINTS_FIXTURE,
+                        "player_id": pid,
+                        "made_on": st_.last_day,
+                        "target": TARGET_POINTS,
+                        "horizon_days": days,
+                        "value": by_fixture[pid].value,
+                    }
+                )
     _upsert(
         s,
         m.Prediction.__table__,
@@ -214,11 +245,10 @@ def latest_value_days(s: Session) -> dict[str, date]:
     return {pid: day for pid, day in rows}
 
 
-def latest_points_forecasts(s: Session) -> dict[str, float]:
-    """Newest expected points for the next game per player (only players with a coming game)."""
+def _latest_points(s: Session, model: str) -> dict[str, float]:
     last = (
         select(m.Prediction.player_id, func.max(m.Prediction.made_on).label("d"))
-        .where(m.Prediction.model_version == MODEL_POINTS, m.Prediction.target == TARGET_POINTS)
+        .where(m.Prediction.model_version == model, m.Prediction.target == TARGET_POINTS)
         .group_by(m.Prediction.player_id)
         .subquery()
     )
@@ -227,9 +257,16 @@ def latest_points_forecasts(s: Session) -> dict[str, float]:
         .join(
             last, (m.Prediction.player_id == last.c.player_id) & (m.Prediction.made_on == last.c.d)
         )
-        .where(m.Prediction.model_version == MODEL_POINTS, m.Prediction.target == TARGET_POINTS)
+        .where(m.Prediction.model_version == model, m.Prediction.target == TARGET_POINTS)
     )
     return {pid: v for pid, v in rows}
+
+
+def latest_points_forecasts(s: Session) -> dict[str, float]:
+    """Newest expected points for the next game per player (only players with a coming game).
+
+    Players the forecast in use has no value for yet fall back to the old rule."""
+    return {**_latest_points(s, MODEL_POINTS), **_latest_points(s, POINTS_IN_USE)}
 
 
 def lineup_payload(squad: list[LineupPlayer]) -> dict | None:
@@ -489,7 +526,7 @@ def recommend(s: Session, today: date | None = None) -> dict[str, int]:
                             else " Your lineup is already the best one."
                         )
                     ),
-                    payload={"model": MODEL_POINTS, **lp},
+                    payload={"model": POINTS_IN_USE, **lp},
                 )
             )
         counts[mid] = len(plans) + len(sells) + (1 if lp is not None else 0)

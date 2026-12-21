@@ -1,6 +1,8 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -8,6 +10,7 @@
 #include "kb/baselines.hpp"
 #include "kb/lineup.hpp"
 #include "kb/planner.hpp"
+#include "kb/points.hpp"
 #include "kb/version.hpp"
 
 namespace py = pybind11;
@@ -19,6 +22,54 @@ PYBIND11_MODULE(_kbcore, m) {
         py::arg("window"), py::arg("decay"));
   m.def("trend_streak", &kb::trend_streak, py::arg("returns"));
   m.def("points_stats", &kb::points_stats, py::arg("points"), py::arg("n"));
+
+  // players: (position, [(points or None, minutes, season)], team, opponent, home)
+  // results: (home, away, home_goals, away_goals, previous_season)
+  // -> [(value, average, play_share, fixture)]
+  m.def(
+      "points_forecasts",
+      [](const std::vector<std::tuple<int, std::vector<std::tuple<std::optional<int>, int, int>>, int,
+                                      int, bool>>& players,
+         const std::vector<std::tuple<int, int, int, int, bool>>& results, int teams,
+         double win_points, double goal_points, const std::vector<double>& clean_sheet,
+         double home_factor, double previous_season_team, double previous_season_player,
+         double prior_team_games, double prior_player_games, int recent_games) {
+        if (clean_sheet.size() != 4) throw std::invalid_argument("clean_sheet needs 4 values");
+        kb::PointsParams params;
+        params.win_points = win_points;
+        params.goal_points = goal_points;
+        for (int i = 0; i < 4; ++i) params.clean_sheet[i] = clean_sheet[i];
+        params.home_factor = home_factor;
+        params.previous_season_team = previous_season_team;
+        params.previous_season_player = previous_season_player;
+        params.prior_team_games = prior_team_games;
+        params.prior_player_games = prior_player_games;
+        params.recent_games = recent_games;
+        std::vector<kb::PlayerInput> inputs;
+        inputs.reserve(players.size());
+        for (const auto& [position, games, team, opponent, home] : players) {
+          kb::PlayerInput input{position, {}, team, opponent, home};
+          input.games.reserve(games.size());
+          for (const auto& [points, minutes, season] : games) {
+            input.games.push_back({points, minutes, season});
+          }
+          inputs.push_back(std::move(input));
+        }
+        std::vector<kb::Result> past;
+        past.reserve(results.size());
+        for (const auto& [home, away, home_goals, away_goals, previous] : results) {
+          past.push_back({home, away, home_goals, away_goals, previous});
+        }
+        std::vector<std::tuple<double, double, double, double>> out;
+        for (const auto& f : kb::points_forecasts(inputs, past, teams, params)) {
+          out.emplace_back(f.value, f.average, f.play_share, f.fixture);
+        }
+        return out;
+      },
+      py::arg("players"), py::arg("results"), py::arg("teams"), py::arg("win_points"),
+      py::arg("goal_points"), py::arg("clean_sheet"), py::arg("home_factor"),
+      py::arg("previous_season_team"), py::arg("previous_season_player"),
+      py::arg("prior_team_games"), py::arg("prior_player_games"), py::arg("recent_games"));
 
   // squad: (position, expected, in_lineup, name) -> (formation, indices, total)
   m.def(

@@ -8,6 +8,7 @@ Loaded into `match_event` (one row per player and matchday) by the job `load_eve
 requests per night, two seconds apart, newest matchdays first, only games the player played. Manual run:
 `kb run load-events --limit 200`.
 
-Purpose: test a points forecast that separates what a player does regularly (minutes, passes, duels) from team
-results (win, clean sheet) and rare events (goals). It replaces the current rule (mean of the last 5 games,
-mean absolute error 41 points) only if it is better on games it has not seen.
+Result (2026-12-21): the events showed the scoring rules (game won +15, lost -15, team goal +5, goal conceded
+-5, clean sheet by position). A forecast that splits each player's points into own actions, team results
+and rare events was not better than the season average; knowing the opponent was. See
+`docs/points-forecast.md`. The events are still loaded so that the test can be repeated with more data.

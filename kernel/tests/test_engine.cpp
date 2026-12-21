@@ -1,9 +1,13 @@
+#include <cmath>
+#include <optional>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "kb/baselines.hpp"
 #include "kb/lineup.hpp"
 #include "kb/planner.hpp"
+#include "kb/points.hpp"
 
 using Catch::Approx;
 
@@ -37,4 +41,55 @@ TEST_CASE("planner sells a falling player and nothing else") {
   REQUIRE(result.sells == std::vector<int>{11});
   REQUIRE(result.buys.empty());
   REQUIRE(result.feasible);
+}
+
+TEST_CASE("team strengths and fixture outlook follow the results") {
+  const kb::PointsParams params;
+  // team 0 beats team 1 3:0 twice, home and away
+  const std::vector<kb::Result> results{{0, 1, 3, 0, false}, {1, 0, 0, 3, false}};
+  const auto s = kb::team_strengths(results, 3, params);
+  REQUIRE(s.mean_goals == Approx(1.5));
+  REQUIRE(s.attack[0] == Approx((6 + 3 * 1.5) / 5 / 1.5));
+  REQUIRE(s.defence[0] == Approx((0 + 3 * 1.5) / 5 / 1.5));
+  REQUIRE(s.attack[2] == 1.0);
+  REQUIRE_FALSE(s.known[2]);
+  const auto strong = kb::fixture_outlook(s, 0, 1, true, params);
+  const auto weak = kb::fixture_outlook(s, 1, 0, false, params);
+  REQUIRE(strong.goals_for == Approx(weak.goals_against));
+  REQUIRE(strong.win > 0.6);
+  REQUIRE(strong.win == Approx(weak.loss));
+  REQUIRE(strong.clean_sheet == Approx(std::exp(-strong.goals_against)));
+  REQUIRE(strong.clean_sheet > weak.clean_sheet);
+}
+
+TEST_CASE("points forecast: average times play share, shifted by the opponent") {
+  const kb::PointsParams params;
+  const std::vector<kb::Result> results{{0, 1, 3, 0, false}, {1, 0, 0, 3, false}};
+  const std::vector<kb::PastGame> games{{100, 90, 0}, {std::nullopt, 0, 0}, {60, 90, 0}, {80, 90, 0}};
+  std::vector<kb::PlayerInput> players{
+      {2, games, 0, 1, true},    // defender of the strong team
+      {2, games, 1, 0, false},   // same history, weak team
+      {2, games, -1, -1, false}, // fixture unknown
+      {2, {{std::nullopt, 0, 0}}, 0, 1, true},  // never played
+  };
+  const auto f = kb::points_forecasts(players, results, 2, params);
+  // all played games are worth 80 on average, so is the position: (240 + 3 * 80) / 6
+  REQUIRE(f[2].average == Approx(80.0));
+  REQUIRE(f[2].play_share == Approx(0.75));
+  REQUIRE(f[2].fixture == 0.0);
+  REQUIRE(f[2].value == Approx(60.0));
+  REQUIRE(f[0].fixture > 10.0);
+  REQUIRE(f[1].fixture < -10.0);
+  REQUIRE(f[0].value == Approx(0.75 * (80.0 + f[0].fixture)));
+  REQUIRE(f[3].value == 0.0);
+}
+
+TEST_CASE("points forecast: last season counts less, older seasons not at all") {
+  const kb::PointsParams params;
+  const std::vector<kb::PlayerInput> players{
+      {3, {{200, 90, 2}, {40, 90, 1}, {100, 90, 0}}, -1, -1, false}};
+  const auto f = kb::points_forecasts(players, {}, 0, params);
+  // (0.25 * 40 + 100) / 1.25 = 88 is also the position average
+  REQUIRE(f[0].average == Approx(88.0));
+  REQUIRE(f[0].play_share == Approx(1.0));
 }
