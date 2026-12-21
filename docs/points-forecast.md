@@ -46,5 +46,9 @@ actual = points scored, 0 if the player did not play.
 - Start of a season (matchdays 1 to 4): counting last season's games a quarter ranks players better than
   the old rule (0.51 vs. 0.45).
 
+The implementation in the kernel, run on the production data (`kb run evaluate`, 2026-12-21, matchdays 5 to
+13, 1121 player games): mean absolute error 39.2 with the old rule, 35.4 with this one, better on all 9
+matchdays. (More player games than in the prototype because more players are known by now.)
+
 Limits: 9 matchdays of one season; random squads, not real ones; injuries of the past are not known and
-were not part of the test. Repeat with the real implementation: `kb run evaluate` prints both rules.
+were not part of the test.
