@@ -158,6 +158,57 @@ def league(factory: sessionmaker[Session] = Depends(get_factory)) -> dict:
         }
 
 
+def wealth_series(s: Session, manager_id: str) -> list[dict]:
+    """Budget plus the market value of the squad, per day.
+
+    Both are read at the same moment by the last run of a day, so they belong together. A day
+    without a budget reading uses the last one before it; days before the first reading are left
+    out. Money tied up in open bids is still part of the budget."""
+    squads = s.execute(
+        select(
+            m.SquadSnapshot.snapshot_date,
+            func.sum(m.SquadSnapshot.market_value),
+            func.count(m.SquadSnapshot.player_id),
+        )
+        .where(m.SquadSnapshot.manager_id == manager_id)
+        .group_by(m.SquadSnapshot.snapshot_date)
+        .order_by(m.SquadSnapshot.snapshot_date)
+    ).all()
+    last_of_day: dict = {}
+    for at, budget in s.execute(
+        select(m.MyBudget.fetched_at, m.MyBudget.budget)
+        .where(m.MyBudget.manager_id == manager_id)
+        .order_by(m.MyBudget.fetched_at)
+    ):
+        last_of_day[at.astimezone(UTC).date()] = budget
+    days, i, out = sorted(last_of_day), -1, []
+    for day, value, players in squads:
+        while i + 1 < len(days) and days[i + 1] <= day:
+            i += 1
+        if i < 0:
+            continue
+        budget = last_of_day[days[i]]
+        out.append(
+            {
+                "day": day.isoformat(),
+                "budget": budget,
+                "squad_value": int(value),
+                "players": players,
+                "wealth": budget + int(value),
+            }
+        )
+    return out
+
+
+@router.get("/wealth")
+def wealth(
+    user: dict = Depends(require_user), factory: sessionmaker[Session] = Depends(get_factory)
+) -> dict:
+    """The logged-in user's wealth over time."""
+    with factory() as s:
+        return {"series": wealth_series(s, user["manager_id"])}
+
+
 @router.get("/players/{player_id}/history")
 def history(
     player_id: str, days: int = 92, factory: sessionmaker[Session] = Depends(get_factory)

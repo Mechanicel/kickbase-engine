@@ -101,6 +101,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 
 ## Phase 5: Dashboard and extra sources
 - [x] React + TypeScript dashboard (done early, see "Web UI and login"); recommendations will appear there
+- [x] Wealth per day (budget + squad value) with chart and table, to judge whether trading pays off
 - [ ] Extra sources: line-ups/injuries (Ligainsider, kicker), fixtures, betting odds, each with its own collector
 
 ## Open questions (from the playbook)

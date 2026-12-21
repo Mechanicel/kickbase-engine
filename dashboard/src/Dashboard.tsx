@@ -13,9 +13,17 @@ import {
 } from "./api";
 import { change, money, pct, POSITION, timeLeft } from "./format";
 import LineChart from "./LineChart";
+import WealthView from "./Wealth";
 
-type Tab = "tips" | "squad" | "market" | "league";
-const TAB_LABEL: Record<Tab, string> = { tips: "Recommendations", squad: "My squad", market: "Market", league: "League" };
+type Tab = "tips" | "wealth" | "squad" | "market" | "league";
+const TABS: Tab[] = ["tips", "wealth", "squad", "market", "league"];
+const TAB_LABEL: Record<Tab, string> = {
+  tips: "Recommendations",
+  wealth: "Wealth",
+  squad: "My squad",
+  market: "Market",
+  league: "League",
+};
 
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
@@ -46,7 +54,7 @@ export default function Dashboard({ me, onLogout }: { me: Me; onLogout: () => vo
       <header>
         <h1>Kickbase Engine</h1>
         <nav>
-          {(["tips", "squad", "market", "league"] as Tab[]).map((t) => (
+          {TABS.map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
               {TAB_LABEL[t]}
             </button>
@@ -61,6 +69,7 @@ export default function Dashboard({ me, onLogout }: { me: Me; onLogout: () => vo
       </header>
       <main>
         {tab === "tips" && <Tips onSelect={setSelected} />}
+        {tab === "wealth" && <Wealth />}
         {tab === "squad" && <Squad onSelect={setSelected} />}
         {tab === "market" && <Market onSelect={setSelected} />}
         {tab === "league" && <League />}
@@ -394,6 +403,13 @@ function Market({ onSelect }: { onSelect: (p: { id: string; name: string }) => v
       </table>
     </section>
   );
+}
+
+function Wealth() {
+  const { data, error } = useLoad(() => api.wealth(), []);
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return <WealthView series={data.series} />;
 }
 
 function League() {

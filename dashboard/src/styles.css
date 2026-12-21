@@ -8,6 +8,7 @@
   --accent: #6aa9ff;
   --up: #5fc98a;
   --down: #ef7676;
+  --series-1: #338ced; /* chart line: checked for the dark surface */
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 * { box-sizing: border-box; }
@@ -79,3 +80,32 @@ tbody tr:hover { background: var(--surface); }
 .switches label { display: flex; gap: 0.4rem; align-items: center; }
 .consent { border: 1px solid var(--down); border-radius: 8px; padding: 0.8rem 1rem; margin: 0.5rem 0; }
 .consent button { margin-right: 0.6rem; }
+
+/* Wealth: figures, one line chart with a readout, and its table */
+.wealth .hero { margin-bottom: 1.2rem; }
+.hero-value { font-size: 3rem; font-weight: 600; line-height: 1.15; }
+.delta { font-size: 0.95rem; }
+.tiles { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-bottom: 1.6rem; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0.7rem 0.9rem; min-width: 11rem; }
+.tile-value { font-size: 1.3rem; font-weight: 600; margin: 0.15rem 0; }
+.chart-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; }
+.viz { position: relative; border-radius: 8px; }
+.viz:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.viz .chart { display: block; touch-action: pan-y; }
+.viz .grid { stroke: var(--line); stroke-width: 1; }
+.viz .axis { font-variant-numeric: tabular-nums; }
+.viz .series { stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.viz .dot { fill: var(--series-1); stroke: var(--bg); stroke-width: 2; }
+.viz .crosshair { stroke: var(--muted); stroke-width: 1; }
+.viz .end-label { fill: var(--text); font-size: 12px; font-weight: 600; }
+.tooltip {
+  position: absolute; transform: translate(12px, -50%); pointer-events: none; white-space: nowrap;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 0.5rem 0.7rem;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); z-index: 1;
+}
+.tooltip.left { transform: translate(calc(-100% - 12px), -50%); }
+.tooltip .tip-main { margin: 0.15rem 0; }
+.tooltip .key { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--series-1); vertical-align: middle; margin-right: 0.2rem; }
+table.plain { margin: 0.8rem 0; }
+table.plain tbody tr { cursor: default; }
+table.plain tbody tr:hover { background: none; }

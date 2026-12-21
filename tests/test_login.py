@@ -970,3 +970,52 @@ def test_match_events_load_played_games_newest_first_within_the_limit(env):
     with factory() as s:
         row = s.get(models.MatchEvent, ("1", "2026/2027", 3))
         assert row.events == [[7, 15, 3]] and s.get(models.EventType, 7).name == "Ball intercepted"
+
+
+def test_wealth_is_the_last_budget_of_a_day_plus_the_squad_value(env):
+    from datetime import time
+
+    _, factory = env
+    today = date.today()
+
+    def at(days_ago, hour):
+        return datetime.combine(today - timedelta(days=days_ago), time(hour), tzinfo=UTC)
+
+    with factory.begin() as s:
+        for days_ago, value in ((4, 90), (3, 100), (2, 110), (1, 120)):
+            s.add(
+                models.SquadSnapshot(
+                    snapshot_date=today - timedelta(days=days_ago),
+                    manager_id=ME,
+                    player_id="1",
+                    market_value=value,
+                )
+            )
+        s.add(
+            models.SquadSnapshot(
+                snapshot_date=today - timedelta(days=3),
+                manager_id="5",
+                player_id="1",
+                market_value=999,
+            )
+        )
+        s.add_all(
+            [
+                models.MyBudget(manager_id=ME, fetched_at=at(3, 8), budget=5),
+                models.MyBudget(manager_id=ME, fetched_at=at(3, 21), budget=7),  # last of that day
+                models.MyBudget(manager_id=ME, fetched_at=at(1, 12), budget=-20),
+                models.MyBudget(manager_id="5", fetched_at=at(2, 12), budget=1000),
+            ]
+        )
+    c = make_client(env)
+    assert c.get("/api/wealth").status_code == 401
+    c.post("/api/auth/login", json={"email": "me@x.de", "password": "pw"})  # reads today's budget
+    series = c.get("/api/wealth").json()["series"]
+    # four days ago there was no budget reading yet; two days ago uses the one from the day before
+    assert [(p["budget"], p["squad_value"], p["wealth"]) for p in series] == [
+        (7, 100, 107),
+        (7, 110, 117),
+        (-20, 120, 100),
+        (5_000_000, 10, 5_000_010),
+    ]
+    assert series[0]["day"] == (today - timedelta(days=3)).isoformat() and series[0]["players"] == 1

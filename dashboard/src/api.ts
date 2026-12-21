@@ -99,6 +99,13 @@ export interface Trading {
   auto_lineup_enabled: boolean;
   lineup_blockers: string[];
 }
+export interface WealthPoint {
+  day: string;
+  budget: number;
+  squad_value: number;
+  players: number;
+  wealth: number;
+}
 export interface History {
   name: string;
   series: { day: string; market_value: number }[];
@@ -162,5 +169,6 @@ export const api = {
   setPaused: (paused: boolean) =>
     request<Trading>("/api/trading/pause", { method: "POST", body: JSON.stringify({ paused }) }),
   quality: () => request<Quality>("/api/model-quality"),
+  wealth: () => request<{ series: WealthPoint[] }>("/api/wealth"),
   history: (id: string, days = 92) => request<History>(`/api/players/${id}/history?days=${days}`),
 };
