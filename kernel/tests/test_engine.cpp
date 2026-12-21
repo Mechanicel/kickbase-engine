@@ -44,9 +44,9 @@ TEST_CASE("planner sells a falling player and nothing else") {
 }
 
 TEST_CASE("planner: a bid replaces a sold player only if its position helps") {
-  // goalkeeper, 4 defenders, 3 midfielders, 3 forwards: exactly eleven; one midfielder is falling
+  // a 4-4-2: exactly eleven; one midfielder is falling
   std::vector<kb::Holding> squad{{1, 1e7, 0.02, 50, "gk"}};
-  const int positions[] = {2, 2, 2, 2, 3, 3, 3, 4, 4, 4};
+  const int positions[] = {2, 2, 2, 2, 3, 3, 3, 3, 4, 4};
   for (int p : positions) squad.push_back({p, 1e7, 0.02, 50, "p"});
   squad[5].pred3 = -0.035;  // avoids a loss of 350k; a replacement costs 0.03 * 10M = 300k
   const kb::Limits limits{11, 16, 0.33, 1e5, 1e4, 0.8, 0.03, 12, 8};
