@@ -54,7 +54,12 @@ class Player(Base):
 
 
 class TradeAction(Base):
-    """Append-only log of what the planner would do (dry run). Rows are never replaced."""
+    """Append-only log of what the planner would do (dry run). Rows are never replaced.
+
+    status: planned -> sending -> done | failed | unknown; dropped (no longer in the plan), skipped
+    (did not fit when it was to be sent), withdrawn (bid taken back), passed (a planned bid that
+    was looked at shortly before the offer ended and not placed, see trading/late_bids.py).
+    """
 
     __tablename__ = "trade_action"
 
@@ -66,8 +71,8 @@ class TradeAction(Base):
     player_id: Mapped[str] = mapped_column(Text)
     amount: Mapped[int] = mapped_column(BigInteger)  # bid, or expected sale proceeds
     expected_gain: Mapped[float] = mapped_column(Float)
-    mode: Mapped[str] = mapped_column(Text)  # dry_run
-    status: Mapped[str] = mapped_column(Text)  # planned
+    mode: Mapped[str] = mapped_column(Text)  # dry_run | live
+    status: Mapped[str] = mapped_column(Text)  # see above
     details: Mapped[dict] = mapped_column(JSONB, default=dict)
     outcome: Mapped[dict | None] = mapped_column(JSONB)
 

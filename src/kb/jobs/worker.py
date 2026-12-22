@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 
 from kb.collectors.kickbase_client import KickbaseClient
 from kb.collectors.models import Market
@@ -17,12 +19,16 @@ from kb.pipeline.forecast import predict, recommend, run_forecasts
 from kb.settings import load_settings
 from kb.storage.db import make_session_factory
 from kb.storage.raw import raw_hook
+from kb.trading import late_bids
 from kb.trading.dryrun import run_dry_run
 from kb.trading.executor import execute_all
 from kb.trading.lineup_exec import run_lineups
 
 log = logging.getLogger(__name__)
 TZ = "Europe/Berlin"
+# a planning run rewrites the plan: it must not overlap with a late bid being placed
+_trading = threading.Lock()
+_late_factory = None  # one connection pool for the job that runs every few seconds
 
 
 def _client(factory):
@@ -72,12 +78,23 @@ def _forecast(factory) -> None:
 def _execute(factory) -> None:
     """Send planned trades (only for users whose switches allow it)."""
     try:
-        with factory.begin() as s:  # fresh plan right before sending
-            run_dry_run(s)
-        if result := execute_all(factory, load_settings()):
-            log.info("executed: %s", result)
+        with _trading:
+            with factory.begin() as s:  # fresh plan right before sending
+                run_dry_run(s)
+            if result := execute_all(factory, load_settings()):
+                log.info("executed: %s", result)
     except Exception:
         log.exception("execution failed")
+
+
+def job_late_bids() -> None:
+    """Every few seconds, database only unless the offer of a planned bid is about to end."""
+    global _late_factory
+    if _late_factory is None:
+        _late_factory = make_session_factory()
+    with _trading:
+        if result := late_bids.run_late_bids(_late_factory, load_settings()):
+            log.info("late bids: %s", result)
 
 
 def job_collect_market() -> None:
@@ -142,11 +159,28 @@ def build_scheduler() -> BlockingScheduler:
     sched.add_job(
         job_load_events, CronTrigger(hour=2, minute=30, timezone=TZ), id="load_events", **common
     )
+    sched.add_job(
+        job_late_bids,
+        IntervalTrigger(seconds=int(late_bids.EVERY.total_seconds()), timezone=TZ),
+        id="late_bids",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=10,  # a late look is useless, the next one comes in seconds
+    )
     return sched
+
+
+class _QuietLateBids(logging.Filter):
+    """The scheduler logs every run of a job: noise for the one that runs every few seconds."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.levelno >= logging.ERROR or "job_late_bids" not in record.getMessage()
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    for name in ("apscheduler.executors.default", "apscheduler.scheduler"):
+        logging.getLogger(name).addFilter(_QuietLateBids())
     sched = build_scheduler()
     for job in sched.get_jobs():
         log.info("Scheduled: %s", job.id)

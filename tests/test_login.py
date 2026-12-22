@@ -523,7 +523,7 @@ def test_bids_already_sent_count_against_the_budget(env):
     from datetime import timedelta as td
 
     from kb.trading import switches
-    from kb.trading.executor import execute_user
+    from kb.trading.late_bids import run_late_bids
 
     factory, live = _live_setup(env)
     now = datetime.now(UTC)
@@ -557,7 +557,7 @@ def test_bids_already_sent_count_against_the_budget(env):
             self.sent.append(("buy", player_id))
             return {}
 
-    end = (now + td(hours=1)).isoformat()
+    end = (now + td(seconds=100)).isoformat()  # both offers end soon: the bids are due
     with factory.begin() as s:
         s.query(models.TradeAction).delete()
         switches.set_verified(s, "buy", True)
@@ -575,16 +575,15 @@ def test_bids_already_sent_count_against_the_budget(env):
                     details={
                         "planned_at": now.isoformat(),
                         "expires_at": end,
+                        "price": 600,
                         "budget_after_plan": 100,
                     },
                 )
             )
     fake = Market()
-    result = execute_user(factory, live, ME, make_client=lambda *_: fake)
+    result = run_late_bids(factory, live, now=now, make_client=lambda *_: fake)
     assert [pid for _, pid in fake.sent] == ["2"]  # the second one no longer fits
-    assert (
-        result["done"] == 1 and result["skipped"] == 1 and len(fake.sent) == 1
-    )  # 1000 covers only one
+    assert sorted(result.values()) == ["done", "passed"]  # 1000 covers only one
 
 
 class FakeSquad(FakeKickbase):
@@ -888,12 +887,12 @@ def test_open_bid_is_kept_against_an_equal_offer_and_swapped_for_a_clearly_bette
     assert _planned(factory) == [("buy", "8"), ("withdraw", "7")]
 
 
-def test_withdrawal_runs_first_and_a_bid_changed_by_hand_is_left_alone(env):
+def test_withdrawal_is_sent_the_new_bid_waits_and_a_bid_changed_by_hand_is_left_alone(env):
     factory, live = _open_bid_setup(env, forecast_7=0.10, forecast_8=0.20)
     _planned(factory)
     fake = OfferMarket({"7": 10_300_000})
-    assert _run(factory, live, fake)["done"] == 2
-    assert [k for k, _ in fake.sent] == ["withdraw", "buy"]
+    assert _run(factory, live, fake)["done"] == 1
+    assert fake.sent == [("withdraw", "7")]  # the bid on player 8 waits for the end of its offer
 
     with factory.begin() as s:
         s.query(models.TradeAction).filter_by(kind="withdraw").update({"status": "planned"})

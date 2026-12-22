@@ -1,7 +1,9 @@
-"""Send the planned trades to Kickbase. Only for users whose switches all allow it.
+"""Send the planned sales and withdrawals to Kickbase. Only for users whose switches all allow it.
 
-Safety: every action is claimed in the database before it is sent and is sent at most once; market,
-squad and budget are read again right before; sales run before bids; an unclear answer switches the
+Planned bids are not sent here: `late_bids.py` places them shortly before their offer ends.
+
+Safety: every action is claimed in the database before it is sent and is sent at most once; market
+and squad are read again right before; withdrawals run before sales; an unclear answer switches the
 user off until they look at it.
 """
 
@@ -21,7 +23,7 @@ from kb.collectors.kickbase_client import (
     KickbaseError,
     KickbaseUnknownOutcome,
 )
-from kb.collectors.models import Budget, Market, Squad
+from kb.collectors.models import Market, Squad
 from kb.settings import Settings
 from kb.storage import models as m
 from kb.trading import switches
@@ -30,7 +32,6 @@ log = logging.getLogger(__name__)
 
 FRESH = timedelta(minutes=15)  # only actions from the planning run just before
 MAX_ACTIONS_PER_RUN = 10  # circuit breaker against a broken plan, not a trading rule
-MAX_BID_OVER_PRICE = 1.10
 MIN_VALUE_VS_PLAN = 0.95
 
 
@@ -104,7 +105,9 @@ def execute_user(
             (r.id, r.kind, r.player_id, r.amount, r.details)
             for r in s.scalars(
                 select(m.TradeAction).where(
-                    m.TradeAction.manager_id == manager_id, m.TradeAction.status == "planned"
+                    m.TradeAction.manager_id == manager_id,
+                    m.TradeAction.status == "planned",
+                    m.TradeAction.kind.in_(["sell", "withdraw"]),  # bids: see late_bids.py
                 )
             )
             if ("buy" if r.kind == "withdraw" else r.kind)
@@ -121,7 +124,7 @@ def execute_user(
             len(rows),
         )
         return counts
-    order = {"withdraw": 0, "sell": 1, "buy": 2}  # free tied money, then raise money, then spend
+    order = {"withdraw": 0, "sell": 1}  # free tied money, then raise money
     rows.sort(key=lambda r: (order[r[1]], r[0]))
 
     try:
@@ -133,20 +136,19 @@ def execute_user(
         log.warning("manager %s: login rejected, automatic trading stops", manager_id)
         return counts
     try:
-        for action_id, kind, pid, amount, details in rows:
+        for action_id, kind, pid, amount, _details in rows:
             with factory() as s:  # the stop button must work in the middle of a run
                 if switches.blockers(s, settings, s.get(m.AppUser, manager_id)):
                     break
-            market = Market.model_validate(client.market())
-            budget = Budget.model_validate(client.budget()).budget
             if kind == "withdraw":
+                market = Market.model_validate(client.market())
                 offer = next((i for i in market.items if i.player_id == pid), None)
                 problem = None
                 if offer is None or offer.own_bid is None:
                     problem = "no open bid of ours on this player"
                 elif offer.own_bid != amount:
                     problem = "the bid was changed by hand, left alone"
-            elif kind == "sell":
+            else:
                 squad = Squad.model_validate(client.squad(manager_id))
                 player = next((p for p in squad.players if p.player_id == pid), None)
                 problem = None
@@ -154,18 +156,6 @@ def execute_user(
                     problem = "player no longer in the squad"
                 elif player.market_value < MIN_VALUE_VS_PLAN * amount:
                     problem = "value dropped since planning"
-            else:
-                offer = next((i for i in market.items if i.player_id == pid), None)
-                problem = None
-                if offer is None or offer.expires_in_s <= 0:
-                    problem = "offer is gone"
-                elif not offer.price <= amount <= offer.price * MAX_BID_OVER_PRICE:
-                    problem = "price changed"
-                else:
-                    # money tied up in our open offers as Kickbase shows them (also bids placed by hand)
-                    committed = sum(i.own_bid or 0 for i in market.items)
-                    if budget - committed - amount < min(0, details.get("budget_after_plan") or 0):
-                        problem = "budget no longer fits the plan"
             if problem:
                 counts["skipped"] += 1
                 _finish(factory, action_id, "skipped", problem)
@@ -175,8 +165,6 @@ def execute_user(
             try:
                 if kind == "sell":
                     response = client.sell_to_kickbase(pid)
-                elif kind == "buy":
-                    response = client.place_bid(pid, amount)
                 else:
                     response = client.withdraw_bid(pid, offer.own_offer_id)
                     after = Market.model_validate(client.market())

@@ -89,6 +89,8 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Owner set `DRY_RUN=false` in the vault `.env`
 - [x] Test sale (20 Dec) works
 - [ ] `kb verify sell` after the fieldable-players fix is deployed
+- [x] Late bidding built: planned bids are sent 2 to 5 minutes before the offer ends, not in the planning run (`trading/late_bids.py`, reasons in `docs/trading.md`)
+- [ ] After two weeks of late bidding: share of bids won, and whether offers of others are ever seen before our bid (`details.late.offers`)
 - [ ] Use the own open offers shown by the market (`uop`, `ofs`) instead of relying on our log only
 - [ ] Check the apparent caps of the daily value change (-300k / -500k steps) as a model feature
 - [x] Lineup optimizer (formation + eleven, suggestion only; plain sorting is enough, see `docs/lineup.md`), shown in the Recommendations tab

@@ -27,17 +27,50 @@ that moment means no points (Kickbase help, "Konto im Minus zum Anpfiff").
 - No guarantee: if the market has nobody suitable, money is short or a bid loses, a slot stays empty.
 - Maximum squad size: 16 (confirmed by the owner).
 
+## Bids are placed late (`kb/trading/late_bids.py`)
+
+The runs at 8:05, 13:05, 18:05 and 22:30 plan the bids but do not send them. A planned bid is sent once, at a
+moment drawn at random between 5 and 2 minutes before its offer ends. Until then it is only a row in the plan,
+and every run may change or drop it without touching Kickbase.
+
+Why (22 Dec 2026): of the first 5 decided bids, 3 won and 2 lost. Both lost bids had been placed before an evening
+value update, the value then rose by more than the buffer (3.7 % and 2.8 % against 2.7 %), and another manager
+got the player for exactly the new market value. The 3 winners had all been placed after the last update before
+their offer ended. A bid placed minutes before the end is always priced on the final market value. It also tells
+the other managers nothing; whether they could see it at all is not known (the offer count of the market, `ofc`,
+has only ever shown our own bids: 435 market snapshots of 101 players, never more than one offer, always ours).
+
+Random on the owner's wish: the other managers are believed to run engines too, and a fixed moment would always
+put the same engine last.
+
+What happens at that moment:
+- Market and budget are read again. The number of offers before our bid is stored (`details.late.offers`); over
+  time it shows whether bids of others are visible.
+- Asking price unchanged since the plan: the planned bid is placed.
+- Asking price changed (only possible between the value update and the end of the evening run): the bid is worked
+  out again at the price of now. In the free phase it must still be worth an action (100k expected gain),
+  otherwise it is not placed. A bid above the planned amount may go into debt up to the cap of the free phase
+  (a third of the squad value), counting every other planned bid as won; close to a matchday it needs money
+  that is there. Without that room the planned amount stays, which is then usually below the asking price.
+- No bid (status `passed`) if the player is not fit, the offer is gone, a bid of ours is already there (placed by
+  hand) or the budget no longer fits the plan.
+- Only plans of the last 12 hours are used. One attempt per offer, no retry.
+
+The price: no second chance. If the worker or Kickbase is down in those minutes, there is no bid. Not done:
+reacting to how many others bid, and bidding in the last seconds.
+
 ## Open bids
 
-Every run decides again about the engine's own open bids. A bid is **withdrawn** if the player is now forecast to
-fall or is not fit, or if something clearly better needs the money (the open bid gets a bonus of 100,000 so that
-equal offers do not make it swap back and forth). Order: withdraw, confirm it is gone, then sell, then bid. A
-withdrawn bid is not placed again the same day. Bids changed or placed by hand in the app are never touched; the
-money in any open offer of ours (as the market shows it) counts as tied up.
+A bid of the engine is open only for the last minutes of its offer (bids placed before the change above, or by
+hand, run longer). Every run decides again about the engine's own open bids. A bid is **withdrawn** if the player
+is now forecast to fall or is not fit, or if something clearly better needs the money (the open bid gets a bonus
+of 100,000 so that equal offers do not make it swap back and forth). Order: withdraw, confirm it is gone, then
+sell. A withdrawn bid is not placed again the same day. Bids changed or placed by hand in the app are never
+touched; the money in any open offer of ours (as the market shows it) counts as tied up.
 
-Limit: the engine only runs at 8:05, 13:05, 18:05 and 22:30; an offer that ends in between cannot be reacted to.
-Players that are new on the market get their history and a forecast in the next of these runs (at most 15
-players per run, three requests each), not only in the evening.
+Limit: the engine only plans at 8:05, 13:05, 18:05 and 22:30; a player whose offer starts and ends between two
+runs is missed. Players that are new on the market get their history and a forecast in the next of these runs
+(at most 15 players per run, three requests each), not only in the evening.
 
 A "buy only from the second day of a trend" rule was backtested and not adopted: only 1.5 % of the buy signals come
 on day one, and those were on average the most profitable.
@@ -74,10 +107,11 @@ A real trade is only sent if all of these are true: `DRY_RUN=false`, trading not
 the risk accepted, usable credentials, and the kind of action (buy/sell) verified once by a real test.
 
 - Each action is claimed in `trade_action` before it is sent and is sent at most once. POSTs are never retried.
-- Market, squad and budget are read again right before; sales run before bids.
+- Market, squad and budget are read again right before. Sales and withdrawals are sent in the planning run, bids
+  shortly before their offer ends (see "Bids are placed late").
 - A timeout or server error leaves the row `unknown` and switches the user off until they look.
-- A run with more than 10 planned actions sends nothing (protection against a broken plan).
-- Only actions planned in the last 15 minutes are sent.
+- A run with more than 10 planned sales and withdrawals sends nothing (protection against a broken plan).
+- Sales and withdrawals are only sent if planned in the last 15 minutes, bids if planned in the last 12 hours.
 
 ### Verifying (once, with the owner's account)
 
