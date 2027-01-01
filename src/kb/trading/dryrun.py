@@ -259,6 +259,13 @@ def upgrade_actions(info: dict, plan: Plan, actions: list[Action], limits: Limit
         taken={a.player_id for a in plan.actions} | set(info["open_bids"]) | {n for n, _ in swaps},
         limits=limits,
         debt_deadline=info["debt_deadline"],
+        owned={h.player_id for h in squad if h.player_id not in gone},
+        # everybody who may fill the squad: our players (a promised one is still there), open
+        # upgrade bids and the planner's bids
+        heads=len(squad)
+        - sum(a.kind == "sell" for a in extra)
+        + len(running)
+        + sum(a.kind == "buy" for a in plan.actions),
     )
     return actions + extra
 

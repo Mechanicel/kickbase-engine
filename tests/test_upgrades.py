@@ -61,6 +61,60 @@ def test_a_sale_covers_only_one_bid():
     assert got[1].details["budget_after_plan"] == -18 * M
 
 
+def bench(pid="bench", pred3=0.02, points=10.0, pos=3):
+    return Holding(pid, pid, pos, 10 * M, pred3, points)
+
+
+def test_in_a_full_squad_a_bench_player_makes_room_and_is_sold_before_the_bid():
+    full = Limits(max_squad=12)
+    sq = [*squad(), bench()]  # 12 of 12
+    sale, bid = upgrade_bids(
+        sq, [offer()], cash=1 * M, open_upgrades=0, taken=set(), limits=full, debt_deadline=DEADLINE
+    )
+    assert (sale.kind, sale.player_id) == ("sell", "bench")
+    assert sale.details["for_bid"] == "star" and sale.details["for_upgrade"]
+    assert (bid.kind, bid.player_id, bid.details["needs_sale"]) == ("buy", "star", "bench")
+    assert bid.details["replaces"].startswith(
+        "p"
+    )  # the one that drops out of the eleven stays for now
+    assert bid.details["budget_after_plan"] == 1 * M + 9.5 * M - 5 * M  # the sale pays for the bid
+
+
+def test_the_bench_player_expected_to_gain_the_least_goes_and_nobody_the_team_needs():
+    full = Limits(max_squad=13)
+    riser, flat = bench("riser", pred3=0.10), bench("flat", pred3=0.0)
+    got = bids([*squad(), riser, flat], [offer()], cash=20 * M)  # 13 of 16: room, nobody is sold
+    assert [a.kind for a in got] == ["buy"]
+    kw = {
+        "cash": 20 * M,
+        "open_upgrades": 0,
+        "taken": set(),
+        "limits": full,
+        "debt_deadline": DEADLINE,
+    }
+    got = upgrade_bids([*squad(), riser, flat], [offer()], **kw)
+    assert [(a.kind, a.player_id) for a in got] == [("sell", "flat"), ("buy", "star")]
+    # a full squad of exactly eleven has nobody to spare: no bid
+    assert upgrade_bids(squad(), [offer()], **{**kw, "limits": Limits(max_squad=11)}) == []
+    # a player that is not ours yet (an open bid counted as won) cannot make room
+    assert (
+        upgrade_bids(
+            [*squad(), flat],
+            [offer()],
+            **{**kw, "limits": Limits(max_squad=12), "owned": {h.player_id for h in squad()}},
+        )
+        == []
+    )
+
+
+def test_the_second_bid_needs_room_once_the_first_has_taken_the_last_place():
+    kw = {"cash": 20 * M, "open_upgrades": 0, "taken": set(), "debt_deadline": DEADLINE}
+    offers = [offer("a"), offer("b", points=110.0)]
+    got = upgrade_bids([*squad(), bench()], offers, limits=Limits(max_squad=13), **kw)  # 12 of 13
+    assert [(a.kind, a.player_id) for a in got] == [("buy", "a"), ("sell", "bench"), ("buy", "b")]
+    assert "needs_sale" not in got[0].details and got[2].details["needs_sale"] == "bench"
+
+
 def test_sells_the_replaced_player_only_once_the_new_one_is_there():
     new = Holding("star", "star", 3, 5 * M, 0.0, 120.0)
     swaps = [("star", "p5")]
@@ -99,6 +153,16 @@ def plan(actions=()):
 def test_no_upgrade_bids_far_from_the_matchday():
     assert upgrade_actions(info(phase=FREE), plan(), [], LIMITS) == []
     assert [a.player_id for a in upgrade_actions(info(), plan(), [], LIMITS)] == ["star"]
+
+
+def test_planner_bids_and_open_upgrade_bids_count_towards_a_full_squad():
+    twelve = Limits(max_squad=12)
+    crowded = info(squad=[*squad(), bench()], cash=20 * M)  # 12 of 12
+    got = upgrade_actions(crowded, plan(), [], twelve)
+    assert [(a.kind, a.player_id) for a in got] == [("sell", "bench"), ("buy", "star")]
+    roomy = info(cash=20 * M)  # 11 of 12, but the planner's bid may take the last place
+    spent = Action("buy", "x", "x", 1 * M, 0.0)
+    assert upgrade_actions(roomy, plan([spent]), [spent], twelve) == [spent]  # nobody to spare
 
 
 def test_planner_bids_count_and_a_promised_player_is_not_sold_twice():

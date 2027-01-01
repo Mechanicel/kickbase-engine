@@ -550,3 +550,26 @@ def test_close_to_a_matchday_nobody_is_sold_for_a_bid_planned_earlier(factory):
     client = full_squad()
     assert run(factory, client, limits=TWO) == {sale: "skipped"} and client.calls == []
     assert "close to a matchday" in rows(factory)[1].details["late"]["note"]
+
+
+@needs_db
+def test_close_to_a_matchday_a_bench_player_still_makes_room_for_a_points_swap(factory):
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+        s.add(
+            models.Fixture(
+                match_id="m1",
+                season="2026/2027",
+                matchday=14,
+                home_id="9",
+                away_id="8",
+                kickoff=NOW + timedelta(days=3),
+            )
+        )
+    bid, sale = plan_row(ends_in=timedelta(minutes=7)), sale_row()
+    bid.details = {**bid.details, "replaces": "other"}  # a swap for points, not for value
+    sale.details = {**sale.details, "for_upgrade": True}
+    _, sale_id = add(factory, bid, sale)
+    client = full_squad()
+    assert run(factory, client, limits=TWO) == {sale_id: "done"}
+    assert client.calls[-1] == ("sell", "weak")

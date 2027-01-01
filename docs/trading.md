@@ -111,6 +111,12 @@ In the last 4 days before a lock the engine also swaps a player for a clearly be
   phase of the planner brings the budget back above zero.
 - While such a bid is open the planner does not sell the promised player and sees only the
   uncovered part of the bid as tied up.
+- A full squad has no place for the new player (until 1 Jan 2027 no such bid was made then). Now a
+  bench player makes room: one that is in the best eleven neither before nor after the swap and is
+  not needed for a complete team; of those the one expected to gain the least. It is sold 10 to 5
+  minutes before the end of the offer, under the conditions described in "Bids are placed late",
+  and its proceeds count as money for the bid. If the bid loses, the eleven is as it was. Players,
+  open upgrade bids and the planner's bids all count towards a full squad.
 
 ## Assumptions that are not confirmed
 

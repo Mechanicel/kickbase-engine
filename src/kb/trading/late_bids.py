@@ -479,7 +479,8 @@ def place_late_sale(
         manager_id, pid, planned_value = row.manager_id, row.player_id, row.amount
         bp = _bid_plan(s, bid, now, limits)
         late = {"at": now.isoformat(), "for_bid": bp.player_id}
-        if not bp.free:  # planned far from the lock, due close to it
+        # a sale for a value trade that was planned far from the lock and is due close to it
+        if not bp.free and not row.details.get("for_upgrade"):
             late["note"] = "close to a matchday the squad is not traded for value"
             row.status, row.details = "skipped", {**row.details, "late": late}
             return "skipped"
