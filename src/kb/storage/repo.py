@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert
@@ -179,8 +179,19 @@ def save_player_details(s: Session, d: PlayerDetails, day) -> None:
     _upsert(s, m.PlayerDaily.__table__, [row], ["player_id", "day"])
 
 
+# Fields of a feed entry that change while the entry stays the same: Kickbase renames image files
+# (player, team, user), and `mv` of "player put on the market" is the market value of today.
+VOLATILE_EVENT_KEYS = frozenset({"pim", "tim", "uim", "mv"})
+
+
 def event_hash(occurred_at: datetime, type_: int, data: dict) -> str:
-    raw = json.dumps([occurred_at.isoformat(), type_, data], sort_keys=True, ensure_ascii=False)
+    """Identity of a feed entry: time, type and the fields that do not change.
+
+    Migration 0012 computes the same key for the rows stored before; keep the two in step.
+    """
+    stable = {k: v for k, v in data.items() if k not in VOLATILE_EVENT_KEYS}
+    at = occurred_at.astimezone(UTC).isoformat()
+    raw = json.dumps([at, type_, stable], sort_keys=True, ensure_ascii=False)
     return hashlib.sha1(raw.encode()).hexdigest()
 
 

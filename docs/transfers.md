@@ -6,6 +6,13 @@ reaches back to the start of the league (about 6 weeks, ~840 entries). It is sto
 and on the daily run (it stops at the first page without anything new). One-off backfill:
 `kb run backfill-events`.
 
+An entry is recognised by its time, its type and its data without the fields that change while the
+entry stays the same: image file names (`pim`, `tim`, `uim`; Kickbase renames them) and `mv` of type 3
+(always the market value of today). Until 1 Jan 2027 the key covered all fields, so such entries were
+stored again whenever a field changed (2,301 rows for 1,126 entries, 106 transfer rows for 97
+transfers), and every run read several feed pages because something always looked new. Migration 0012
+gave the stored entries the new key and removed the later copies.
+
 Entry types seen: 3 = player put on the market (most entries), 15 = transfer, 22/26/17/5 = other
 (bonuses etc., kept raw). Transfer entries: `data.t == 1` is a purchase (buyer `byr`), `2` a sale (seller `slr`),
 `trp` is the price.
