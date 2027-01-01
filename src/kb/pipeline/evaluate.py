@@ -168,9 +168,13 @@ def value_day_in_effect(moment) -> object:
 
 
 def bid_premiums(s: Session) -> dict:
-    """How far above the market value did managers pay in purchases? (price / value - 1)
+    """How far above the market value did the other managers pay in purchases? (price / value - 1)
 
-    Only purchases of players whose market value history we have can be used."""
+    Purchases of users who let the engine trade are left out: their bids contain the buffer that is
+    derived from this, so it would only confirm itself. Only purchases of players whose market value
+    history we have can be used."""
+    engine = select(m.Manager.name).join(m.AppUser, m.AppUser.manager_id == m.Manager.id)
+    engine = engine.where(m.AppUser.auto_trade_consent_at.is_not(None))
     values = {
         (pid, day): float(v)
         for pid, day, v in s.execute(
@@ -185,7 +189,7 @@ def bid_premiums(s: Session) -> dict:
     buys = s.execute(
         select(
             m.LeagueTransfer.occurred_at, m.LeagueTransfer.player_id, m.LeagueTransfer.price
-        ).where(m.LeagueTransfer.kind == "buy")
+        ).where(m.LeagueTransfer.kind == "buy", m.LeagueTransfer.manager_name.not_in(engine))
     ).all()
     prem = []
     for at, pid, price in buys:

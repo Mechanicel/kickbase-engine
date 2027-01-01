@@ -40,9 +40,11 @@ Premium = price paid / market value in effect at that moment - 1 (20 purchases h
 Each buy recommendation carries a suggested bid:
 
 - **Bid = asking price + buffer**, rounded up to full thousands.
-- **Buffer** = the 80th percentile of the premiums managers actually paid (from `league_transfer`),
-  limited to 1 to 8 %. Until 20 purchases with a value history are known, a fixed 3 % is used. At the
-  time of writing the observed value is 2.6 %.
+- **Buffer** = the 80th percentile of the premiums the other managers actually paid (from
+  `league_transfer`), limited to 1 to 8 %. Until 20 purchases with a value history are known, a fixed 3 % is used.
+  Purchases of users who let the engine trade do not count: their bids contain this very buffer, so it only
+  confirmed itself. On 1 Jan 2027 it was 2.6 % with them (50 purchases) and 0 % without (34), so the minimum of
+  1 % applies.
 - The buffer never exceeds **half of the expected 3-day gain**, so the gain is not paid away.
 - A bid never exceeds the **budget that is left** after the bids ranked before it. A player is
   skipped if nothing is left of the expected gain after paying the bid.

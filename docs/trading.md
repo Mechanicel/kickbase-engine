@@ -71,14 +71,19 @@ What happens at that moment:
   (a third of the squad value), counting every other planned bid as won; close to a matchday it needs money
   that is there. Without that room the planned amount stays, which is then usually below the asking price.
 - No bid (status `passed`) if the player is not fit, the offer is gone, a bid of ours is already there (placed by
-  hand), the budget no longer fits the plan or the squad is full (players plus our open offers).
+  hand), the money is not there (in the free phase: the debt cap would be exceeded, since a sale that pays for
+  the bid may come later; close to a matchday: the budget no longer fits the plan) or the squad is full (players plus our open offers).
 - Only plans of the last 12 hours are used. One attempt per offer, no retry.
 
 A sale that only makes room for a bid goes out at a moment drawn at random between 10 and 5 minutes before the
 end of that offer, so always before the bid. The player is sold only if, as things stand at that moment, the bid
 would be placed (same check as above, with the proceeds counted as money) and the squad really has no room for
-it. Otherwise nobody is sold (status `skipped`): the player we wanted is not fit, the squad has room after all,
+it. Places that other planned bids will take (a free one, or one a sale has just made) do not count as room, so
+offers that end almost together do not take each other's place. Otherwise nobody is sold (status `skipped`): the player we wanted is not fit, the squad has room after all,
 the value of our player dropped by more than 5 % since the plan, or the lock is less than 4 days away by then.
+
+Planning and claiming a planned row exclude each other by a Postgres advisory lock, also between the worker and a
+run started by hand.
 
 The price: no second chance. If the worker or Kickbase is down in those minutes, there is no bid. Not done:
 reacting to how many others bid, and bidding in the last seconds.

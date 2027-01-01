@@ -561,6 +561,16 @@ def test_bids_already_sent_count_against_the_budget(env):
     with factory.begin() as s:
         s.query(models.TradeAction).delete()
         switches.set_verified(s, "buy", True)
+        s.add(  # close to a matchday: no debt allowed
+            models.Fixture(
+                match_id="soon",
+                season="2026/2027",
+                matchday=99,
+                home_id="9",
+                away_id="8",
+                kickoff=now + td(days=1),
+            )
+        )
         for pid in ("2", "3"):
             s.add(
                 models.TradeAction(

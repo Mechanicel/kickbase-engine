@@ -58,7 +58,7 @@ from kb.pipeline.forecast import (
 from kb.settings import Settings
 from kb.storage import models as m
 from kb.trading import switches
-from kb.trading.dryrun import next_lock
+from kb.trading.dryrun import lock_plan, next_lock
 from kb.trading.executor import MIN_VALUE_VS_PLAN, user_client
 from kb.trading.planner import FREE, Limits, phase_of
 
@@ -140,8 +140,10 @@ def decide(
         target, reason = planned_bid, "no room for more than the planned bid"
     if not price <= target <= price * MAX_BID_OVER_PRICE:
         return Decision(None, f"{reason}; the bid does not fit the asking price of now")
-    # the plan itself must still hold: what it meant to spend on this bid has to be there
-    if budget - committed - min(target, planned_bid) < min(0, budget_after_plan or 0):
+    # the planned amount itself needs room too: the money for it may come from a sale that goes out
+    # later, so in the free phase it may use the debt cap; close to a matchday the plan must hold
+    floor = min(0, budget_after_plan or 0, debt_floor)
+    if budget - committed - min(target, planned_bid) < floor:
         return Decision(None, "budget no longer fits the plan")
     return Decision(target, reason, gain)
 
@@ -350,6 +352,35 @@ def _places_taken(squad: Squad, market: Market) -> int:
     return len(squad.players) + sum(1 for i in market.items if i.own_bid is not None)
 
 
+def _place_claims(s: Session, bid: m.TradeAction, now: datetime) -> set[str]:
+    """Players of the other planned bids that will take a place of their own: one that is free, or
+    one a sale has made already. A bid whose own sale is still to come brings its place along."""
+    waiting = {
+        row.details.get("for_bid")
+        for row in s.scalars(
+            select(m.TradeAction).where(
+                m.TradeAction.manager_id == bid.manager_id,
+                m.TradeAction.kind == "sell",
+                m.TradeAction.status == "planned",
+                m.TradeAction.day >= (now - LOOK_BACK).date(),
+            )
+        )
+    }
+    return {
+        pid
+        for manager_id, pid in _plans(s, now)
+        if manager_id == bid.manager_id and pid != bid.player_id and pid not in waiting
+    }
+
+
+def _places_claimed(claims: set[str], market: Market) -> int:
+    """How many of those bids can still come: the offer is there, the player fit, no bid of ours yet
+    (an open one is counted by `_places_taken`)."""
+    return sum(
+        1 for i in market.items if i.player_id in claims and i.status == 0 and i.own_bid is None
+    )
+
+
 def _login(
     factory: sessionmaker[Session],
     settings: Settings,
@@ -401,6 +432,7 @@ def place_late_bid(
     off | already | done | passed | failed | unknown."""
     now = now or datetime.now(UTC)
     with factory.begin() as s:
+        lock_plan(s)
         row = s.get(m.TradeAction, action_id, with_for_update=True)
         if row is None or row.status != "planned":
             return "already"
@@ -465,6 +497,7 @@ def place_late_sale(
     off | already | done | skipped | failed | unknown."""
     now = now or datetime.now(UTC)
     with factory.begin() as s:
+        lock_plan(s)
         row = s.get(m.TradeAction, action_id, with_for_update=True)
         if row is None or row.status != "planned" or not row.details.get("for_bid"):
             return "already"
@@ -478,6 +511,7 @@ def place_late_sale(
             return "already"
         manager_id, pid, planned_value = row.manager_id, row.player_id, row.amount
         bp = _bid_plan(s, bid, now, limits)
+        claims = _place_claims(s, bid, now)
         late = {"at": now.isoformat(), "for_bid": bp.player_id}
         # a sale for a value trade that was planned far from the lock and is due close to it
         if not bp.free and not row.details.get("for_upgrade"):
@@ -508,7 +542,7 @@ def place_late_sale(
         if d.bid is None:
             note = f"the bid would not be placed: {d.reason}"
             return _finish(factory, action_id, "skipped", note=note, **facts, **seen)
-        if _places_taken(squad, market) < limits.max_squad:
+        if _places_taken(squad, market) + _places_claimed(claims, market) < limits.max_squad:
             note = "the squad has room for the bid, nobody has to go"
             return _finish(factory, action_id, "skipped", note=note, **facts)
         with factory() as s:  # the stop button must work up to the last moment
@@ -542,6 +576,7 @@ def run_late_bids(
     """Called every few seconds; talks to Kickbase only when something is due. Sales that make room
     come before the bids. {action id: result}."""
     with factory.begin() as s:
+        lock_plan(s)
         at, draw = now or datetime.now(UTC), rng or random.Random()
         steps = [(place_late_sale, i) for i in due_sales(s, at, draw)]
         steps += [(place_late_bid, i) for i in due_bids(s, at, draw)]

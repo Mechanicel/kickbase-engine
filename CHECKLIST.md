@@ -92,6 +92,7 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [x] Late bidding built: planned bids are sent 2 to 5 minutes before the offer ends, not in the planning run (`trading/late_bids.py`, reasons in `docs/trading.md`)
 - [ ] After two weeks of late bidding: share of bids won, and whether offers of others are ever seen before our bid (`details.late.offers`)
 - [x] Full squad in the free phase: the weakest riser makes room for a clearly stronger one, the best eleven must not get weaker, the sale goes out 10 to 5 minutes before the end of the offer (`docs/trading.md`)
+- [x] Late bids: offers that end close together keep their places, a later sale may pay for an earlier bid in the free phase, planning and claiming lock each other out; the bid buffer ignores purchases of the engine's own users
 - [x] Swaps for points in a full squad: a bench player that is not in the best eleven makes room and is sold shortly before the bid (`trading/upgrades.py`)
 - [x] Feed entries keep one key although images and the value of the day change; duplicates removed (migration 0012)
 - [ ] Use the own open offers shown by the market (`uop`, `ofs`) instead of relying on our log only

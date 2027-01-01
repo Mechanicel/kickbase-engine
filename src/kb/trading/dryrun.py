@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,13 @@ KEEP_BONUS = 100_000
 SWAP_DAYS = 7  # a won upgrade bid is followed up (sale of the replaced player) this long
 # a bid that needs the sale of the replaced player must end this long before the lock (two runs)
 DEBT_MARGIN = timedelta(hours=24)
+PLAN_LOCK = 4_711_001  # key of the Postgres advisory lock on the plan (any fixed number)
+
+
+def lock_plan(s: Session) -> None:
+    """Only one transaction at a time may rewrite the plan or claim a row of it, also across
+    processes (a run started by hand next to the worker). Held until the transaction ends."""
+    s.execute(select(func.pg_advisory_xact_lock(PLAN_LOCK)))
 
 
 def next_lock(s: Session, now: datetime) -> datetime | None:
@@ -272,15 +279,18 @@ def upgrade_actions(info: dict, plan: Plan, actions: list[Action], limits: Limit
 
 def drop_unplanned(s: Session, manager_id: str, keep: set[tuple[str, str]]) -> None:
     """Earlier suggestions that the newest plan no longer contains must never be sent."""
-    for row in s.scalars(
-        select(m.TradeAction).where(
+    # one statement: a row that was claimed in the meantime is not "planned" any more and stays
+    s.execute(
+        update(m.TradeAction)
+        .where(
             m.TradeAction.manager_id == manager_id,
             m.TradeAction.status == "planned",
             m.TradeAction.kind.in_(["buy", "sell", "withdraw"]),
+            tuple_(m.TradeAction.kind, m.TradeAction.player_id).not_in(list(keep)),
         )
-    ):
-        if (row.kind, row.player_id) not in keep:
-            row.status = "dropped"
+        .values(status="dropped")
+        .execution_options(synchronize_session="fetch")
+    )
 
 
 def run_dry_run(
@@ -290,6 +300,7 @@ def run_dry_run(
 ) -> dict[str, int]:
     """Plan for every app user and append the new decisions to the log."""
     now = now or datetime.now(UTC)
+    lock_plan(s)
     buffer = bid_buffer(bid_premiums(s))
     value_days = latest_value_days(s)
     counts: dict[str, int] = {}

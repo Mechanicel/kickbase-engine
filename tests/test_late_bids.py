@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import random
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -14,10 +15,12 @@ from sqlalchemy.orm import sessionmaker
 
 from kb.collectors.kickbase_client import KickbaseUnknownOutcome
 from kb.pipeline.baselines import MODEL_MV
+from kb.pipeline.evaluate import bid_premiums, value_day_in_effect
 from kb.pipeline.forecast import TARGET_MV
 from kb.settings import Settings
 from kb.storage import models
 from kb.trading import switches
+from kb.trading.dryrun import drop_unplanned, run_dry_run
 from kb.trading.executor import execute_user
 from kb.trading.late_bids import LEAD_MAX, LEAD_MIN, decide, run_late_bids
 from kb.trading.planner import Limits
@@ -573,3 +576,158 @@ def test_close_to_a_matchday_a_bench_player_still_makes_room_for_a_points_swap(f
     client = full_squad()
     assert run(factory, client, limits=TWO) == {sale_id: "done"}
     assert client.calls[-1] == ("sell", "weak")
+
+
+# --- offers that end close together -----------------------------------------------------------
+
+
+class TwoOffers(FakeClient):
+    def __init__(self, left2, **kw):
+        super().__init__(**kw)
+        self.second = {**self.item, "i": "2", "exs": left2}
+        self.bids = {}
+
+    def market(self):
+        out = super().market()
+        out["it"] = [
+            i | ({"uop": self.bids[i["i"]], "uoid": "5"} if i["i"] in self.bids else {})
+            for i in (self.item, self.second)
+        ]
+        return out
+
+    def place_bid(self, player_id, price):
+        self.bids[player_id] = price
+        return super().place_bid(player_id, price)
+
+
+def _second(ends_in):
+    b = plan_row(ends_in=ends_in)
+    b.player_id = "2"
+    return b
+
+
+@needs_db
+def test_two_sales_for_offers_that_end_together_both_go_out(factory):
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+    s2 = sale_row(player="other")
+    s2.details = {**s2.details, "for_bid": "2"}
+    add(
+        factory,
+        plan_row(ends_in=timedelta(minutes=7)),
+        _second(timedelta(minutes=8)),
+        sale_row(),
+        s2,
+    )
+    c = TwoOffers(480, left=420, squad={"weak": 2_000_000, "other": 2_000_000})
+    for minute in range(7):
+        run(factory, c, now=NOW + timedelta(minutes=minute), limits=TWO)
+    got = [
+        (r.kind, r.player_id, r.status, r.details.get("late", {}).get("note"))
+        for r in rows(factory)
+    ]
+    assert [g[2] for g in got] == ["done"] * 4, got
+
+
+@needs_db
+def test_the_free_place_of_another_bid_is_not_room(factory):
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+    s2 = sale_row(player="weak")
+    s2.details = {**s2.details, "for_bid": "2"}
+    add(factory, plan_row(ends_in=timedelta(minutes=7)), _second(timedelta(minutes=8)), s2)
+    c = TwoOffers(480, left=420, squad={"weak": 2_000_000})
+    for minute in range(7):
+        run(factory, c, now=NOW + timedelta(minutes=minute), limits=TWO)
+    got = [
+        (r.kind, r.player_id, r.status, r.details.get("late", {}).get("note"))
+        for r in rows(factory)
+    ]
+    assert [g[2] for g in got] == ["done"] * 3, got
+
+
+def test_a_later_sale_may_pay_for_an_earlier_bid_in_the_free_phase():
+    # free phase, cap 50 M; 1 M cash, this bid 8 M, a later room sale of 10 M pays for it
+    d = decide(
+        **{
+            **PLAN,
+            "planned_bid": 8_000_000,
+            "planned_price": 7_800_000,
+            "price": 7_800_000,
+            "budget": 1_000_000,
+            "budget_after_plan": 1_000_000,
+            "debt_floor": -50_000_000,
+        }
+    )
+    assert d.bid == 8_000_000, d
+    # never beyond the cap, and not at all close to a matchday
+    plan = {"planned_bid": 1_027_000, "budget": 500_000, "budget_after_plan": 1_000_000}
+    assert choose(**plan, debt_floor=-527_000).bid == 1_027_000
+    assert choose(**plan, debt_floor=-526_999).bid is None
+    assert choose(**plan, debt_floor=0).bid is None
+
+
+@needs_db
+def test_no_sale_for_a_place_that_an_unfit_player_will_not_take(factory):
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+    s2 = sale_row()
+    s2.details = {**s2.details, "for_bid": "2"}
+    add(factory, plan_row(ends_in=timedelta(minutes=7)), _second(timedelta(minutes=8)), s2)
+    c = TwoOffers(480, left=420, squad={"weak": 2_000_000})
+    c.item = {**c.item, "st": 1}
+    run(factory, c, limits=TWO)
+    assert rows(factory)[2].status == "skipped" and ("sell", "weak") not in c.calls
+
+
+@needs_db
+def test_a_planning_run_and_a_late_bid_exclude_each_other(factory):
+    add(factory, plan_row())
+    client, out = FakeClient(), []
+    planning = factory()
+    run_dry_run(planning, NOW)  # no squad stored: no plan for the user, but the lock is held
+    drop_unplanned(planning, ME, set())
+    late = threading.Thread(target=lambda: out.append(run(factory, client)))
+    late.start()
+    late.join(1)
+    assert late.is_alive() and client.calls == []  # waits for the plan
+    planning.commit()
+    planning.close()
+    late.join(20)
+    assert out == [{}] and client.calls == [] and rows(factory)[0].status == "dropped"
+
+
+@needs_db
+def test_a_bid_that_was_sent_is_not_dropped_by_the_plan(factory):
+    add(factory, plan_row())
+    with factory() as s:
+        assert s.scalars(select(models.TradeAction)).one().status == "planned"  # read before
+        run(factory, FakeClient())
+        drop_unplanned(s, ME, set())
+        s.commit()
+    assert rows(factory)[0].status == "done"
+
+
+@needs_db
+def test_the_buffer_ignores_purchases_of_the_engine(factory):
+    bought = datetime.combine(NOW.date(), datetime.min.time(), UTC) + timedelta(hours=12)
+    with factory.begin() as s:
+        day = value_day_in_effect(bought)
+        s.add(models.MarketValueDaily(player_id=PID, day=day, market_value=1_000_000))
+        for i, (name, price) in enumerate([("mechanicel", 1_030_000), ("marmitta", 1_000_000)]):
+            s.add(
+                models.LeagueTransfer(
+                    event_hash=str(i),
+                    occurred_at=bought,
+                    kind="buy",
+                    manager_name=name,
+                    player_id=PID,
+                    team_id="9",
+                    price=price,
+                )
+            )
+    with factory.begin() as s:
+        assert bid_premiums(s)["usable"] == 1 and bid_premiums(s)["max"] == 0
+        s.get(models.AppUser, ME).auto_trade_consent_at = None  # trades by hand: counts
+        s.flush()
+        assert bid_premiums(s)["usable"] == 2
