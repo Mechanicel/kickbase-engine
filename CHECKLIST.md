@@ -91,6 +91,8 @@ Legend: `[x]` done · `[~]` partly done · `[ ]` open. Order = priority. Phase 1
 - [ ] `kb verify sell` after the fieldable-players fix is deployed
 - [x] Late bidding built: planned bids are sent 2 to 5 minutes before the offer ends, not in the planning run (`trading/late_bids.py`, reasons in `docs/trading.md`)
 - [ ] After two weeks of late bidding: share of bids won, and whether offers of others are ever seen before our bid (`details.late.offers`)
+- [x] Full squad in the free phase: the weakest riser makes room for a clearly stronger one, the best eleven must not get weaker, the sale goes out 10 to 5 minutes before the end of the offer (`docs/trading.md`)
+- [ ] Swaps for points in the last 4 days need a free place in the squad (bid first, sale after): with 16 of 16 they never happen
 - [x] Feed entries keep one key although images and the value of the day change; duplicates removed (migration 0012)
 - [ ] Use the own open offers shown by the market (`uop`, `ofs`) instead of relying on our log only
 - [ ] Check the apparent caps of the daily value change (-300k / -500k steps) as a model feature

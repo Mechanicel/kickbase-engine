@@ -18,6 +18,10 @@ would always put the same engine last.
 
 The price for all this: there is no second chance. If the worker or Kickbase is down in those
 minutes, there is no bid.
+
+A sale that only makes room for a bid (full squad, see docs/trading.md) waits for that bid as well:
+it goes out between 10 and 5 minutes before the end of the offer, and only if the bid would be
+placed as things stand then and the squad really has no room.
 Safety rules as in the executor: claimed in the database before anything is sent, one attempt, no
 retry, an unclear answer switches the user off.
 """
@@ -41,7 +45,7 @@ from kb.collectors.kickbase_client import (
     KickbaseError,
     KickbaseUnknownOutcome,
 )
-from kb.collectors.models import Budget, Market
+from kb.collectors.models import Budget, Market, Squad
 from kb.pipeline.evaluate import bid_premiums
 from kb.pipeline.forecast import (
     BID_ROUND,
@@ -55,7 +59,7 @@ from kb.settings import Settings
 from kb.storage import models as m
 from kb.trading import switches
 from kb.trading.dryrun import next_lock
-from kb.trading.executor import user_client
+from kb.trading.executor import MIN_VALUE_VS_PLAN, user_client
 from kb.trading.planner import FREE, Limits, phase_of
 
 log = logging.getLogger(__name__)
@@ -63,6 +67,8 @@ log = logging.getLogger(__name__)
 EVERY = timedelta(seconds=20)  # how often the worker looks for a bid that is due
 LEAD_MAX = timedelta(minutes=5)
 LEAD_MIN = timedelta(minutes=2)
+SALE_LEAD_MAX = timedelta(minutes=10)  # a sale that makes room for a bid goes first
+SALE_LEAD_MIN = timedelta(minutes=5)
 TOO_LATE = timedelta(seconds=60)  # less than this left: no bid any more
 MAX_PLAN_AGE = timedelta(hours=12)  # the longest gap between two planning runs is about 10 hours
 MAX_BID_OVER_PRICE = 1.10  # sanity limit, the buffer is 8 % at most
@@ -200,6 +206,40 @@ def due_bids(s: Session, now: datetime, rng: random.Random) -> list[int]:
     return due
 
 
+def due_sales(s: Session, now: datetime, rng: random.Random) -> list[int]:
+    """Ids of the planned sales that make room for a bid and whose moment has come: drawn at
+    random between 10 and 5 minutes before the offer of that bid ends, so always before the bid."""
+    plans = _plans(s, now)
+    rows = s.scalars(
+        select(m.TradeAction)
+        .where(
+            m.TradeAction.kind == "sell",
+            m.TradeAction.status == "planned",
+            m.TradeAction.day >= (now - LOOK_BACK).date(),
+        )
+        .order_by(m.TradeAction.id)
+    )
+    due = []
+    for row in rows:
+        target, planned_at = row.details.get("for_bid"), row.details.get("planned_at")
+        bid = plans.get((row.manager_id, target)) if target else None
+        if bid is None or not planned_at:
+            continue
+        if now - datetime.fromisoformat(planned_at) > MAX_PLAN_AGE:
+            continue
+        at = row.details.get("sell_at")
+        if at is None:
+            lead = rng.uniform(
+                (SALE_LEAD_MIN + EVERY).total_seconds(), SALE_LEAD_MAX.total_seconds()
+            )
+            end_at = datetime.fromisoformat(bid.details["expires_at"])
+            at = (end_at - timedelta(seconds=lead)).isoformat()
+            row.details = {**row.details, "sell_at": at}
+        if datetime.fromisoformat(at) <= now:
+            due.append(row.id)
+    return due
+
+
 def _finish(
     factory: sessionmaker[Session],
     action_id: int,
@@ -223,6 +263,131 @@ def _finish(
     return status
 
 
+@dataclass(frozen=True)
+class _BidPlan:
+    """What the database knows about one planned bid, read before Kickbase is asked."""
+
+    player_id: str
+    planned_bid: int
+    plan: dict
+    forecast: dict[int, float]
+    base: float | None
+    buffer: float
+    free: bool  # far from the next lock
+    for_gain: bool
+    debt_floor: int
+    others_planned: int
+
+
+def _bid_plan(s: Session, row: m.TradeAction, now: datetime, limits: Limits) -> _BidPlan:
+    pid, plan = row.player_id, row.details
+    value_day = latest_value_days(s).get(pid)
+    base = (
+        s.scalar(
+            select(m.MarketValueDaily.market_value).where(
+                m.MarketValueDaily.player_id == pid, m.MarketValueDaily.day == value_day
+            )
+        )
+        if value_day
+        else None
+    )
+    lock = next_lock(s, now)
+    days = None if lock is None else (lock - now).total_seconds() / 86400
+    free = phase_of(days, limits) == FREE
+    others_planned = 0
+    for (other_manager, other_pid), other in _plans(s, now).items():
+        if other_manager == row.manager_id and other_pid != pid:
+            others_planned += other.amount
+    return _BidPlan(
+        player_id=pid,
+        planned_bid=row.amount,
+        plan=plan,
+        forecast=dict(latest_mv_forecasts(s).get(pid, {})),
+        base=base,
+        buffer=bid_buffer(bid_premiums(s)),
+        free=free,
+        for_gain=free and not plan.get("replaces"),
+        # far from a matchday debt is allowed up to our own cap; at the lock the budget must be >= 0
+        debt_floor=-int(limits.max_debt_share * _squad_value(s, row.manager_id)) if free else 0,
+        others_planned=others_planned,
+    )
+
+
+def _judge(bp: _BidPlan, market: Market, budget: int, limits: Limits) -> tuple[Decision, dict]:
+    """The decision about one planned bid against the market of this moment, and what was seen."""
+    offer = next((i for i in market.items if i.player_id == bp.player_id), None)
+    if offer is None or offer.expires_in_s < TOO_LATE.total_seconds():
+        return Decision(None, "offer is gone or about to end"), {}
+    facts = {
+        "price": offer.price,
+        "offers": offer.offer_count,  # before our bid: does the market show bids of others?
+        "seconds_left": offer.expires_in_s,
+    }
+    if offer.own_bid is not None:
+        return Decision(None, "there is a bid of ours already (placed by hand), left alone"), facts
+    d = decide(
+        planned_bid=bp.planned_bid,
+        planned_price=bp.plan.get("price") or 0,
+        price=offer.price,
+        base=bp.base,
+        pred1=bp.forecast.get(1),
+        pred3=bp.forecast.get(3),
+        fit=offer.status == 0,
+        buffer=bp.buffer,
+        budget=budget,
+        committed=sum(i.own_bid or 0 for i in market.items),
+        others_planned=bp.others_planned,
+        budget_after_plan=bp.plan.get("budget_after_plan"),
+        debt_floor=bp.debt_floor,
+        for_gain=bp.for_gain,
+        limits=limits,
+    )
+    return d, facts
+
+
+def _places_taken(squad: Squad, market: Market) -> int:
+    """Players in the squad plus our open offers: each of them may become one more player."""
+    return len(squad.players) + sum(1 for i in market.items if i.own_bid is not None)
+
+
+def _login(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    user: m.AppUser,
+    now: datetime,
+    make_client: Callable[[Settings, m.AppUser], KickbaseClient],
+) -> KickbaseClient | None:
+    try:
+        client = make_client(settings, user)
+        client.login()
+    except (KickbaseAuthError, InvalidToken):
+        with factory.begin() as s:
+            s.get(m.AppUser, user.manager_id).credentials_failed_at = now
+        log.warning("manager %s: login rejected, automatic trading stops", user.manager_id)
+        return None
+    return client
+
+
+def _switch_off(factory: sessionmaker[Session], manager_id: str, exc: Exception) -> None:
+    with factory.begin() as s:
+        s.get(m.AppUser, manager_id).auto_trade_enabled = False
+    log.error("manager %s: unclear result, switch turned off: %s", manager_id, exc)
+
+
+def _drop_older_copies(s: Session, row: m.TradeAction) -> None:
+    """The same action as planned on earlier days must not be sent a second time."""
+    for old in s.scalars(
+        select(m.TradeAction).where(
+            m.TradeAction.manager_id == row.manager_id,
+            m.TradeAction.kind == row.kind,
+            m.TradeAction.player_id == row.player_id,
+            m.TradeAction.status == "planned",
+            m.TradeAction.id != row.id,
+        )
+    ):
+        old.status = "dropped"
+
+
 def place_late_bid(
     factory: sessionmaker[Session],
     settings: Settings,
@@ -242,93 +407,32 @@ def place_late_bid(
         user = s.get(m.AppUser, row.manager_id)
         if switches.blockers(s, settings, user) or "buy" not in switches.verified_kinds(s):
             return "off"
-        manager_id, pid, planned_bid, plan = row.manager_id, row.player_id, row.amount, row.details
-        forecast = dict(latest_mv_forecasts(s).get(pid, {}))
-        value_day = latest_value_days(s).get(pid)
-        base = (
-            s.scalar(
-                select(m.MarketValueDaily.market_value).where(
-                    m.MarketValueDaily.player_id == pid, m.MarketValueDaily.day == value_day
-                )
-            )
-            if value_day
-            else None
-        )
-        buffer = bid_buffer(bid_premiums(s))
-        lock = next_lock(s, now)
-        days = None if lock is None else (lock - now).total_seconds() / 86400
-        free = phase_of(days, limits) == FREE
-        for_gain = free and not plan.get("replaces")
-        # far from a matchday debt is allowed up to our own cap; at the lock the budget must be >= 0
-        debt_floor = -int(limits.max_debt_share * _squad_value(s, manager_id)) if free else 0
-        others_planned = 0
-        for (other_manager, other_pid), other in _plans(s, now).items():
-            if other_manager == manager_id and other_pid != pid:
-                others_planned += other.amount
+        manager_id = row.manager_id
+        bp = _bid_plan(s, row, now, limits)
         # claim: one attempt per offer, whatever happens from here on
         row.status, row.mode = "sending", "live"
-        row.details = {**plan, "late": {"at": now.isoformat(), "planned_bid": planned_bid}}
-        for old in s.scalars(  # the same bid as planned on earlier days
-            select(m.TradeAction).where(
-                m.TradeAction.manager_id == manager_id,
-                m.TradeAction.kind == "buy",
-                m.TradeAction.player_id == pid,
-                m.TradeAction.status == "planned",
-                m.TradeAction.id != action_id,
-            )
-        ):
-            old.status = "dropped"
-    try:
-        client = make_client(settings, user)
-        client.login()
-    except (KickbaseAuthError, InvalidToken):
-        with factory.begin() as s:
-            s.get(m.AppUser, manager_id).credentials_failed_at = now
-        log.warning("manager %s: login rejected, automatic trading stops", manager_id)
+        row.details = {**bp.plan, "late": {"at": now.isoformat(), "planned_bid": bp.planned_bid}}
+        _drop_older_copies(s, row)
+    client = _login(factory, settings, user, now, make_client)
+    if client is None:
         return _finish(factory, action_id, "failed", error="login rejected")
     try:
         market = Market.model_validate(client.market())
         budget = Budget.model_validate(client.budget()).budget
-        offer = next((i for i in market.items if i.player_id == pid), None)
-        if offer is None or offer.expires_in_s < TOO_LATE.total_seconds():
-            return _finish(factory, action_id, "passed", note="offer is gone or about to end")
-        facts = {
-            "price": offer.price,
-            "offers": offer.offer_count,  # before our bid: does the market show bids of others?
-            "seconds_left": offer.expires_in_s,
-        }
-        if offer.own_bid is not None:
-            note = "there is a bid of ours already (placed by hand), left alone"
-            return _finish(factory, action_id, "passed", note=note, **facts)
-        d = decide(
-            planned_bid=planned_bid,
-            planned_price=plan.get("price") or 0,
-            price=offer.price,
-            base=base,
-            pred1=forecast.get(1),
-            pred3=forecast.get(3),
-            fit=offer.status == 0,
-            buffer=buffer,
-            budget=budget,
-            committed=sum(i.own_bid or 0 for i in market.items),
-            others_planned=others_planned,
-            budget_after_plan=plan.get("budget_after_plan"),
-            debt_floor=debt_floor,
-            for_gain=for_gain,
-            limits=limits,
-        )
+        d, facts = _judge(bp, market, budget, limits)
         facts["note"] = d.reason
         if d.bid is None:
             return _finish(factory, action_id, "passed", **facts)
+        squad = Squad.model_validate(client.squad(manager_id))
+        if _places_taken(squad, market) >= limits.max_squad:
+            return _finish(factory, action_id, "passed", **facts | {"note": "the squad is full"})
         with factory() as s:  # the stop button must work up to the last moment
             if switches.blockers(s, settings, s.get(m.AppUser, manager_id)):
                 return _finish(factory, action_id, "passed", **facts, error="trading switched off")
         try:
-            response = client.place_bid(pid, d.bid)
+            response = client.place_bid(bp.player_id, d.bid)
         except KickbaseUnknownOutcome as exc:
-            with factory.begin() as s:
-                s.get(m.AppUser, manager_id).auto_trade_enabled = False
-            log.error("manager %s: unclear result, switch turned off: %s", manager_id, exc)
+            _switch_off(factory, manager_id, exc)
             return _finish(factory, action_id, "unknown", amount=d.bid, **facts, error=str(exc))
         except KickbaseError as exc:
             return _finish(factory, action_id, "failed", **facts, error=str(exc))
@@ -338,8 +442,86 @@ def place_late_bid(
             "done",
             amount=d.bid,
             expected_gain=d.expected_gain,
-            details={"bid": d.bid, "price": offer.price, "result": "sent", "response": response},
+            details={"bid": d.bid, "price": facts["price"], "result": "sent", "response": response},
             **facts,
+        )
+    except KickbaseError as exc:  # a read failed before anything was sent
+        return _finish(factory, action_id, "failed", error=str(exc))
+    finally:
+        client.close()
+
+
+def place_late_sale(
+    factory: sessionmaker[Session],
+    settings: Settings,
+    action_id: int,
+    *,
+    now: datetime | None = None,
+    make_client: Callable[[Settings, m.AppUser], KickbaseClient] = user_client,
+    limits: Limits = Limits(),
+) -> str:
+    """One planned sale that makes room for a bid, at most once. The player is sold only if the bid
+    would be placed as things stand now and the squad has no room for it. Returns what became of it:
+    off | already | done | skipped | failed | unknown."""
+    now = now or datetime.now(UTC)
+    with factory.begin() as s:
+        row = s.get(m.TradeAction, action_id, with_for_update=True)
+        if row is None or row.status != "planned" or not row.details.get("for_bid"):
+            return "already"
+        user = s.get(m.AppUser, row.manager_id)
+        if switches.blockers(s, settings, user) or not {"buy", "sell"} <= switches.verified_kinds(
+            s
+        ):
+            return "off"
+        bid = _plans(s, now).get((row.manager_id, row.details["for_bid"]))
+        if bid is None:  # the bid left the plan: the next planning run decides about this sale
+            return "already"
+        manager_id, pid, planned_value = row.manager_id, row.player_id, row.amount
+        bp = _bid_plan(s, bid, now, limits)
+        late = {"at": now.isoformat(), "for_bid": bp.player_id}
+        if not bp.free:  # planned far from the lock, due close to it
+            late["note"] = "close to a matchday the squad is not traded for value"
+            row.status, row.details = "skipped", {**row.details, "late": late}
+            return "skipped"
+        # claim: one attempt, whatever happens from here on
+        row.status, row.mode = "sending", "live"
+        row.details = {**row.details, "late": late}
+        _drop_older_copies(s, row)
+    client = _login(factory, settings, user, now, make_client)
+    if client is None:
+        return _finish(factory, action_id, "failed", error="login rejected")
+    try:
+        market = Market.model_validate(client.market())
+        budget = Budget.model_validate(client.budget()).budget
+        squad = Squad.model_validate(client.squad(manager_id))
+        player = next((p for p in squad.players if p.player_id == pid), None)
+        if player is None:
+            return _finish(factory, action_id, "skipped", note="player no longer in the squad")
+        facts = {"value": player.market_value, "squad": len(squad.players)}
+        if player.market_value < MIN_VALUE_VS_PLAN * planned_value:
+            return _finish(
+                factory, action_id, "skipped", note="value dropped since planning", **facts
+            )
+        d, seen = _judge(bp, market, budget + player.market_value, limits)
+        facts["bid"] = d.bid
+        if d.bid is None:
+            note = f"the bid would not be placed: {d.reason}"
+            return _finish(factory, action_id, "skipped", note=note, **facts, **seen)
+        if _places_taken(squad, market) < limits.max_squad:
+            note = "the squad has room for the bid, nobody has to go"
+            return _finish(factory, action_id, "skipped", note=note, **facts)
+        with factory() as s:  # the stop button must work up to the last moment
+            if switches.blockers(s, settings, s.get(m.AppUser, manager_id)):
+                return _finish(factory, action_id, "skipped", **facts, error="trading switched off")
+        try:
+            response = client.sell_to_kickbase(pid)
+        except KickbaseUnknownOutcome as exc:
+            _switch_off(factory, manager_id, exc)
+            return _finish(factory, action_id, "unknown", **facts, error=str(exc))
+        except KickbaseError as exc:
+            return _finish(factory, action_id, "failed", **facts, error=str(exc))
+        return _finish(
+            factory, action_id, "done", details={"result": "sent", "response": response}, **facts
         )
     except KickbaseError as exc:  # a read failed before anything was sent
         return _finish(factory, action_id, "failed", error=str(exc))
@@ -356,18 +538,21 @@ def run_late_bids(
     make_client: Callable[[Settings, m.AppUser], KickbaseClient] = user_client,
     limits: Limits = Limits(),
 ) -> dict[int, str]:
-    """Called every few seconds; talks to Kickbase only when a bid is due. {action id: result}."""
+    """Called every few seconds; talks to Kickbase only when something is due. Sales that make room
+    come before the bids. {action id: result}."""
     with factory.begin() as s:
-        ids = due_bids(s, now or datetime.now(UTC), rng or random.Random())
+        at, draw = now or datetime.now(UTC), rng or random.Random()
+        steps = [(place_late_sale, i) for i in due_sales(s, at, draw)]
+        steps += [(place_late_bid, i) for i in due_bids(s, at, draw)]
     out = {}
-    for action_id in ids:
+    for step, action_id in steps:
         try:
-            result = place_late_bid(
+            result = step(
                 factory, settings, action_id, now=now, make_client=make_client, limits=limits
             )
         except Exception:
-            log.exception("late bid failed for action %s", action_id)
+            log.exception("%s failed for action %s", step.__name__, action_id)
             continue
-        if result != "off":  # not live: nothing to report, the plan stays a plan
+        if result not in ("off", "already"):  # nothing happened: nothing to report
             out[action_id] = result
     return out

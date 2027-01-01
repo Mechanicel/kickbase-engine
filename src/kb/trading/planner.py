@@ -149,6 +149,29 @@ def _search(
     )
 
 
+def _room_sales(
+    squad: list[Holding],
+    sold: list[Holding],
+    bought: list[Offer],
+    cash: int,
+    phase: int,
+    limits: Limits,
+) -> dict[str, Offer]:
+    """Which sale only makes room for which bid: {sold player: the bid that takes the place}.
+
+    Far from the lock and with money at hand, the search sells a rising player only because the
+    squad is full. Such a sale waits for its bid and is sent shortly before it (late_bids.py); a
+    falling player is sold at once. The bids that end first use the places that are free.
+    """
+    if phase != FREE or cash < 0:
+        return {}
+    free = limits.max_squad - len(squad) + sum(_sell_gain(h) > 0 for h in sold)
+    by_end = sorted(bought, key=lambda o: (o.expires_at is None, o.expires_at or ""))
+    waiting = by_end[max(0, free) :]
+    makers = sorted((h for h in sold if not _sell_gain(h) > 0), key=_sell_gain, reverse=True)
+    return {h.player_id: o for h, o in zip(makers, waiting, strict=False)}
+
+
 def plan_trades(
     squad: list[Holding],
     market: list[Offer],
@@ -165,6 +188,8 @@ def plan_trades(
     sold_idx, bought_idx, feasible = _search(squad, market, cash, phase, points_count, limits)
     sold = [squad[i] for i in sold_idx]
     bought = [market[i] for i in bought_idx]
+    room_for = _room_sales(squad, sold, bought, cash, phase, limits)
+    needs = {o.player_id: pid for pid, o in room_for.items()}
     actions = [
         Action(
             "sell",
@@ -172,7 +197,8 @@ def plan_trades(
             h.name,
             h.value,
             _sell_gain(h),
-            {"pred_3d": h.pred3, "price": h.value},
+            {"pred_3d": h.pred3, "price": h.value}
+            | ({"for_bid": room_for[h.player_id].player_id} if h.player_id in room_for else {}),
         )
         for h in sold
     ]
@@ -183,7 +209,8 @@ def plan_trades(
             o.name,
             o.bid,
             _buy_gain(o, limits.bid_win_probability),
-            {"pred_3d": o.pred3, "price": o.price, "bid": o.bid, "expires_at": o.expires_at},
+            {"pred_3d": o.pred3, "price": o.price, "bid": o.bid, "expires_at": o.expires_at}
+            | ({"needs_sale": needs[o.player_id]} if o.player_id in needs else {}),
         )
         for o in bought
     ]

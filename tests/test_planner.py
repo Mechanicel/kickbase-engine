@@ -191,3 +191,41 @@ def test_a_bid_that_may_lose_does_not_fully_replace_a_sold_player():
     s[5] = H("falling", 10 * M, -0.015, pos=3)  # avoids only 150k: 150k - 100k < 0.2 * 300k
     plan = plan_trades(s, [O("mid", 5 * M, 0.10, pos=3)], budget=50 * M, days_to_lock=20)
     assert [(a.kind, a.player_id) for a in plan.actions] == [("buy", "mid")]
+
+
+# --- a full squad: a weak riser makes room for a strong one ---------------------------------------
+
+TWELVE = Limits(max_squad=12)
+
+
+def test_with_a_full_squad_a_weak_riser_makes_room_and_its_sale_waits_for_the_bid():
+    s = [*squad(11), H("spare", 10 * M, 0.005, points=10)]  # 12 of 12; the spare gains 50k
+    # 0.8 * (5.5M - 5.1M) = 320k for the bid, 50k given up, two actions of 100k: 70k left
+    plan = plan_trades(s, [O("star", 5 * M, 0.10)], budget=50 * M, days_to_lock=20, limits=TWELVE)
+    sell, buy = plan.actions
+    assert (sell.kind, sell.player_id, sell.details["for_bid"]) == ("sell", "spare", "star")
+    assert (buy.kind, buy.player_id, buy.details["needs_sale"]) == ("buy", "star", "spare")
+    # a smaller gain does not pay for the swap, and close to a matchday nobody is swapped for value
+    small = plan_trades(s, [O("ok", 5 * M, 0.08)], budget=50 * M, days_to_lock=20, limits=TWELVE)
+    near = plan_trades(s, [O("star", 5 * M, 0.10)], budget=50 * M, days_to_lock=3, limits=TWELVE)
+    assert small.actions == [] and near.actions == []
+
+
+def test_a_falling_player_is_sold_at_once_and_the_bid_takes_its_place():
+    s = [*squad(11), H("falling", 10 * M, -0.10, points=10)]
+    plan = plan_trades(s, [O("star", 5 * M, 0.10)], budget=50 * M, days_to_lock=20, limits=TWELVE)
+    sell, buy = plan.actions
+    assert (sell.player_id, buy.player_id) == ("falling", "star")
+    assert "for_bid" not in sell.details and "needs_sale" not in buy.details
+
+
+def test_a_player_of_the_best_eleven_gives_up_its_place_only_to_one_at_least_as_good():
+    s = squad(11)
+    s[5] = H("flat", 10 * M, 0.0, pos=3)  # in the eleven (50 points), expected to gain nothing
+    s.append(H("bench", 10 * M, 0.02, points=10))  # not in the eleven, gains 200k
+    budget = {"budget": 50 * M, "days_to_lock": 20, "limits": TWELVE}
+    as_good = plan_trades(s, [O("star", 5 * M, 0.10, points=50)], **budget)
+    assert [(a.kind, a.player_id) for a in as_good.actions] == [("sell", "flat"), ("buy", "star")]
+    # a weaker player would cost the eleven 10 points, and the bench player gains too much to go
+    weaker = plan_trades(s, [O("ok", 5 * M, 0.10, points=40)], **budget)
+    assert weaker.actions == []

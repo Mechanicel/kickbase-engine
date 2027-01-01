@@ -20,6 +20,7 @@ from kb.storage import models
 from kb.trading import switches
 from kb.trading.executor import execute_user
 from kb.trading.late_bids import LEAD_MAX, LEAD_MIN, decide, run_late_bids
+from kb.trading.planner import Limits
 
 ADMIN_URL = os.environ.get("KB_TEST_PG_ADMIN_URL")
 needs_db = pytest.mark.skipif(not ADMIN_URL, reason="KB_TEST_PG_ADMIN_URL not set")
@@ -120,9 +121,18 @@ class FakeClient:
     """Answers like the Kickbase client and records what was asked of it."""
 
     def __init__(
-        self, *, price=1_000_000, left=200, status=0, own_bid=None, error=None, budget=5_000_000
+        self,
+        *,
+        price=1_000_000,
+        left=200,
+        status=0,
+        own_bid=None,
+        error=None,
+        budget=5_000_000,
+        squad=None,
     ):
         self.money = budget
+        self.owned = dict(squad or {"someone": 500_000})  # player id -> market value
         self.item = {
             "i": PID,
             "n": "Player",
@@ -157,11 +167,24 @@ class FakeClient:
         self.calls.append("budget")
         return {"b": self.money}
 
+    def squad(self, manager_id):
+        self.calls.append("squad")
+        players = [
+            {"pi": pid, "pn": pid, "tid": "9", "pos": 3, "st": 0, "mv": value}
+            for pid, value in self.owned.items()
+        ]
+        return {"u": manager_id, "unm": "me", "it": players}
+
     def place_bid(self, player_id, price):
         self.calls.append(("bid", player_id, price))
         if self.error:
             raise self.error
         return {"ofi": "77"}
+
+    def sell_to_kickbase(self, player_id):
+        self.calls.append(("sell", player_id))
+        self.money += self.owned.pop(player_id)
+        return {}
 
 
 class Earliest:
@@ -251,8 +274,15 @@ def rows(factory):
         return list(s.scalars(select(models.TradeAction).order_by(models.TradeAction.id)))
 
 
-def run(factory, client, rng=None):
-    return run_late_bids(factory, SETTINGS, now=NOW, rng=rng or Earliest(), make_client=client)
+def run(factory, client, rng=None, now=NOW, limits=None):
+    return run_late_bids(
+        factory,
+        SETTINGS,
+        now=now,
+        rng=rng or Earliest(),
+        make_client=client,
+        limits=limits or Limits(),
+    )
 
 
 @needs_db
@@ -270,12 +300,12 @@ def test_the_planned_bid_is_placed_once(factory):
     (action_id,) = add(factory, plan_row())
     client = FakeClient()
     assert run(factory, client) == {action_id: "done"}
-    assert client.calls == ["login", "market", "budget", ("bid", PID, 1_030_000)]
+    assert client.calls == ["login", "market", "budget", "squad", ("bid", PID, 1_030_000)]
     (row,) = rows(factory)
     assert (row.status, row.mode, row.amount) == ("done", "live", 1_030_000)
     assert row.details["response"] == {"ofi": "77"}
     assert row.details["late"]["offers"] == 0 and row.details["late"]["planned_bid"] == 1_030_000
-    assert run(factory, client) == {} and len(client.calls) == 4  # never a second time
+    assert run(factory, client) == {} and len(client.calls) == 5  # never a second time
 
 
 @needs_db
@@ -385,3 +415,138 @@ def test_the_planning_run_does_not_send_bids(factory):
     result = execute_user(factory, SETTINGS, ME, now=NOW, make_client=client)
     assert not any(result.values()) and client.calls == []
     assert rows(factory)[0].status == "planned"
+
+
+# --- a sale that makes room for a bid ---------------------------------------------------------
+
+TWO = Limits(max_squad=2)  # a squad of two is full
+
+
+def sale_row(*, player="weak", value=2_000_000, planned_ago=timedelta(hours=1)):
+    return models.TradeAction(
+        day=NOW.date(),
+        manager_id=ME,
+        kind="sell",
+        player_id=player,
+        amount=value,
+        expected_gain=-20_000,
+        mode="dry_run",
+        status="planned",
+        details={
+            "price": value,
+            "for_bid": PID,
+            "planned_at": (NOW - planned_ago).isoformat(),
+            "budget_after_plan": 3_970_000,
+        },
+    )
+
+
+def swap(factory, **sale):
+    """A bid whose offer ends in 7 minutes and the sale that makes room for it; sales verified."""
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+    return add(factory, plan_row(ends_in=timedelta(minutes=7)), sale_row(**sale))
+
+
+def full_squad(**client):
+    return FakeClient(squad={"weak": 2_000_000, "other": 500_000}, **client)
+
+
+@needs_db
+def test_the_weak_player_is_sold_shortly_before_the_bid_and_then_the_bid_is_placed(factory):
+    bid, sale = swap(factory)
+    client = full_squad()
+    # Earliest: the sale 10 minutes before the end (due), the bid 5 minutes before (not yet)
+    assert run(factory, client, limits=TWO) == {sale: "done"}
+    assert client.calls == ["login", "market", "budget", "squad", ("sell", "weak")]
+    bid_row, sale_row_ = rows(factory)
+    assert (sale_row_.status, sale_row_.mode) == ("done", "live") and bid_row.status == "planned"
+    assert sale_row_.details["late"]["for_bid"] == PID
+    assert sale_row_.details["late"]["value"] == 2_000_000
+
+    later = NOW + timedelta(minutes=3)  # now the bid is due, and there is room for it
+    assert run(factory, client, now=later, limits=TWO) == {bid: "done"}
+    assert client.calls[-1] == ("bid", PID, 1_030_000) and client.calls.count(("sell", "weak")) == 1
+
+
+@needs_db
+def test_nobody_is_sold_if_the_bid_would_not_be_placed(factory):
+    _, sale = swap(factory)
+    client = full_squad(status=1)  # the player we wanted is not fit any more
+    assert run(factory, client, limits=TWO) == {sale: "skipped"}
+    assert ("sell", "weak") not in client.calls
+    assert "not fit" in rows(factory)[1].details["late"]["note"]
+
+
+@needs_db
+def test_nobody_is_sold_if_the_squad_has_room_or_the_value_dropped(factory):
+    _, sale = swap(factory)
+    client = full_squad()
+    assert run(factory, client, limits=Limits(max_squad=3)) == {sale: "skipped"}
+    assert "room" in rows(factory)[1].details["late"]["note"]
+    with factory.begin() as s:
+        s.get(models.TradeAction, sale).status = "planned"
+    cheap = FakeClient(squad={"weak": 1_800_000, "other": 500_000})  # less than 95 % of the plan
+    assert run(factory, cheap, limits=TWO) == {sale: "skipped"}
+    assert not any(
+        call[0] == "sell" for call in client.calls + cheap.calls if isinstance(call, tuple)
+    )
+
+
+@needs_db
+def test_a_sale_waits_for_its_moment_and_for_both_kinds_to_be_verified(factory):
+    with factory.begin() as s:  # sales not verified yet
+        s.add_all([plan_row(ends_in=timedelta(minutes=7)), sale_row()])
+    client = full_squad()
+    assert run(factory, client, limits=TWO) == {} and client.calls == []
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+        for row in s.scalars(select(models.TradeAction)):
+            end = NOW + timedelta(minutes=30)  # the offer ends much later: nothing is due
+            row.details = {
+                k: v
+                for k, v in {**row.details, "expires_at": end.isoformat()}.items()
+                if k != "sell_at"
+            }
+    assert run(factory, client, random.Random(1), limits=TWO) == {} and client.calls == []
+    sale = rows(factory)[1]
+    lead = NOW + timedelta(minutes=30) - datetime.fromisoformat(sale.details["sell_at"])
+    assert timedelta(minutes=5) < lead <= timedelta(minutes=10)
+
+
+@needs_db
+def test_a_full_squad_gets_no_bid(factory):
+    (action_id,) = add(factory, plan_row())
+    client = full_squad()
+    assert run(factory, client, limits=TWO) == {action_id: "passed"}
+    assert client.calls == ["login", "market", "budget", "squad"]
+    assert rows(factory)[0].details["late"]["note"] == "the squad is full"
+
+
+@needs_db
+def test_the_planning_run_does_not_send_a_sale_that_waits_for_its_bid(factory):
+    with factory.begin() as s:
+        switches.set_verified(s, "sell", True)
+    add(factory, sale_row(planned_ago=timedelta(minutes=1)))
+    client = full_squad()
+    result = execute_user(factory, SETTINGS, ME, now=NOW, make_client=client)
+    assert not any(result.values()) and client.calls == []
+
+
+@needs_db
+def test_close_to_a_matchday_nobody_is_sold_for_a_bid_planned_earlier(factory):
+    _, sale = swap(factory)
+    with factory.begin() as s:  # the next matchday starts in three days
+        s.add(
+            models.Fixture(
+                match_id="m1",
+                season="2026/2027",
+                matchday=14,
+                home_id="9",
+                away_id="8",
+                kickoff=NOW + timedelta(days=3),
+            )
+        )
+    client = full_squad()
+    assert run(factory, client, limits=TWO) == {sale: "skipped"} and client.calls == []
+    assert "close to a matchday" in rows(factory)[1].details["late"]["note"]

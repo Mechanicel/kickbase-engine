@@ -48,15 +48,6 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
   const double replacement =
       squad.empty() ? 0.0 : limits.replacement_cost_share * squad_value / static_cast<double>(squad.size());
 
-  // candidates: players forecast to fall; if money is missing, also the others (least harmful first)
-  std::vector<int> sells(squad.size());
-  std::iota(sells.begin(), sells.end(), 0);
-  std::stable_sort(sells.begin(), sells.end(), [&](int a, int b) { return squad[a].pred3 < squad[b].pred3; });
-  if (cash >= 0) {
-    std::erase_if(sells, [&](int i) { return !(sell_gain(squad[i]) > 0); });
-  }
-  if (static_cast<int>(sells.size()) > limits.max_sell_candidates) sells.resize(limits.max_sell_candidates);
-
   std::vector<int> buys;
   for (std::size_t i = 0; i < market.size(); ++i) {
     if (buy_gain(market[i]) > limits.min_gain_per_action) buys.push_back(static_cast<int>(i));
@@ -64,6 +55,65 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
   std::stable_sort(buys.begin(), buys.end(),
                    [&](int a, int b) { return buy_gain(market[a]) > buy_gain(market[b]); });
   if (static_cast<int>(buys.size()) > limits.max_buy_candidates) buys.resize(limits.max_buy_candidates);
+
+  // Expected points of the best eleven of the squad without the players marked as gone and with
+  // the given offers, as if every bid won. Players that are not fit count as zero.
+  const auto eleven_points = [&](const std::vector<char>& gone, const std::vector<int>& arriving) {
+    std::vector<LineupPlayer> players;
+    for (std::size_t i = 0; i < squad.size(); ++i) {
+      if (gone[i]) continue;
+      players.push_back({squad[i].position, squad[i].fit ? squad[i].points : 0.0, false, squad[i].name});
+    }
+    for (int o : arriving) players.push_back({market[o].position, market[o].points, false, market[o].name});
+    return lineup_total(players, formations);
+  };
+  const auto rises = [&](int i) { return !(sell_gain(squad[i]) > 0); };
+
+  // Far from the lock and with money at hand a rising player may give up its place to a bid, so that
+  // a full squad can still take a stronger player. The best eleven must not get weaker by that.
+  const bool trade_places = phase == Phase::kFree && cash >= 0;
+  std::vector<char> in_eleven(squad.size(), 0);
+  if (trade_places && !squad.empty()) {
+    std::vector<LineupPlayer> everyone;
+    for (const auto& h : squad) everyone.push_back({h.position, h.fit ? h.points : 0.0, false, h.name});
+    for (int i : best_lineup(everyone, formations).players) in_eleven[i] = 1;
+  }
+
+  // candidates: players forecast to fall; if money is missing, also the others (least harmful first)
+  std::vector<int> sells(squad.size());
+  std::iota(sells.begin(), sells.end(), 0);
+  std::stable_sort(sells.begin(), sells.end(), [&](int a, int b) { return squad[a].pred3 < squad[b].pred3; });
+  if (cash >= 0) {
+    std::vector<int> makers;  // rising players that may make room, least harmful first
+    const int room = limits.max_squad - static_cast<int>(squad.size());
+    const int short_of = std::max(0, static_cast<int>(buys.size()) - std::max(0, room));
+    if (trade_places && short_of > 0) {
+      const auto less_harmful = [&](int a, int b) { return sell_gain(squad[a]) > sell_gain(squad[b]); };
+      // from the bench: those expected to gain the least, as many as bids have no room
+      for (int i : sells) {
+        if (rises(i) && !in_eleven[i]) makers.push_back(i);
+      }
+      std::stable_sort(makers.begin(), makers.end(), less_harmful);
+      if (static_cast<int>(makers.size()) > short_of) makers.resize(short_of);
+      // from the best eleven: for each bid the player it can replace without weakening the eleven
+      const std::vector<char> nobody(squad.size(), 0);
+      const double eleven_now = eleven_points(nobody, {});
+      for (int o : buys) {
+        int pick = -1;
+        for (int i : sells) {
+          if (!rises(i) || !in_eleven[i] || (pick >= 0 && !less_harmful(i, pick))) continue;
+          std::vector<char> gone(squad.size(), 0);
+          gone[i] = 1;
+          if (eleven_points(gone, {o}) >= eleven_now - 1e-9) pick = i;
+        }
+        if (pick >= 0 && std::find(makers.begin(), makers.end(), pick) == makers.end()) makers.push_back(pick);
+      }
+      std::stable_sort(makers.begin(), makers.end(), less_harmful);
+    }
+    std::erase_if(sells, [&](int i) { return rises(i); });
+    sells.insert(sells.end(), makers.begin(), makers.end());
+  }
+  if (static_cast<int>(sells.size()) > limits.max_sell_candidates) sells.resize(limits.max_sell_candidates);
 
   const auto pitch_count = [&](const std::vector<LineupPlayer>& players) {
     return players.empty() ? 0 : static_cast<int>(best_lineup(players, formations).players.size());
@@ -130,6 +180,20 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
       sell_score.add(sell_gain(squad[sells[k]]));
     }
     const int kept = static_cast<int>(squad.size()) - n_sold;
+    // a rising player of the best eleven gives up its place only if the eleven does not get weaker
+    bool gives_up_starter = false;
+    std::vector<char> fallen(squad.size(), 0);  // sold because they are forecast to fall
+    if (trade_places) {
+      for (int k : sell_pick) {
+        const int i = sells[k];
+        if (rises(i)) {
+          gives_up_starter = gives_up_starter || in_eleven[i];
+        } else {
+          fallen[i] = 1;
+        }
+      }
+    }
+    const double eleven_before = gives_up_starter ? eleven_points(fallen, {}) : 0.0;
     std::vector<LineupPlayer> everybody;  // for "how many can be on the pitch"
     bool has_keeper = false;
     for (std::size_t i = 0; i < squad.size(); ++i) {
@@ -144,6 +208,11 @@ Search search_trades(const std::vector<Holding>& squad, const std::vector<Offer>
     for (const auto& buy_pick : buy_sets) {
       const int n_bought = static_cast<int>(buy_pick.size());
       if (kept + n_bought > limits.max_squad) continue;
+      if (gives_up_starter) {
+        std::vector<int> arriving;
+        for (int k : buy_pick) arriving.push_back(buys[k]);
+        if (eleven_points(sold, arriving) < eleven_before - 1e-9) continue;
+      }
       double bids = 0.0;
       Sum gains;
       for (int k : buy_pick) {

@@ -18,7 +18,7 @@ that moment means no points (Kickbase help, "Konto im Minus zum Anpfiff").
 
 | Time to the lock | What the planner does |
 |---|---|
-| more than 4 days (a normal week: Fri-Mon; the whole winter break) | trades for gain. Fewer than 11 is fine. Debt up to a third of the squad value (our own cap), also without surplus players |
+| more than 4 days (a normal week: Fri-Mon; the whole winter break) | trades for gain. Fewer than 11 is fine. Debt up to a third of the squad value (our own cap), also without surplus players. With a full squad a weak riser gives up its place to a clearly stronger one (see below) |
 | 4 to 2 days (Tue, Wed) | filling the team comes first: bids on players for the missing positions, also without a gain, only offers that end before the lock; never sells below what can play now; budget >= 0 after all bids; bids only with money that is there |
 | last 2 days | budget >= 0 beats everything (selling below 11 is allowed for that), then fill the team |
 
@@ -26,6 +26,24 @@ that moment means no points (Kickbase help, "Konto im Minus zum Anpfiff").
   counts as filled only by offers that end before the lock.
 - No guarantee: if the market has nobody suitable, money is short or a bid loses, a slot stays empty.
 - Maximum squad size: 16 (confirmed by the owner).
+
+### A full squad: the weakest riser makes room (free phase only)
+
+Until 1 Jan 2027 a rising player was only sold when money was missing. With 16 of 16 players, all of them rising
+and money at hand, the engine could neither buy nor sell (29 Dec to 1 Jan: 21 M unused). Now, far from the lock
+and with a budget that is not negative, the search may also sell a rising player so that a bid has room:
+
+- It pays only if the bid's expected gain exceeds what the sold player was expected to gain plus two actions
+  (2 x 100k). Candidates from the bench: those expected to gain the least, as many as bids have no room.
+- **The best eleven (by expected points) must not get weaker.** A player of the eleven gives up its place only
+  if the eleven, with the bought player in it, is expected to score at least as many points (counted as if the
+  bid won).
+- The sale is not sent in the planning run. It waits for its bid (`for_bid` / `needs_sale` in the rows) and goes
+  out shortly before it, see "Bids are placed late". A falling player is still sold at once, and the bids that
+  end first use the places that are free.
+- Not in the last 4 days before a lock: there the team and the points come first.
+
+Risk: the sale is certain, the bid is not (80 % assumed). If the bid loses, the sold player is gone.
 
 ## Bids are placed late (`kb/trading/late_bids.py`)
 
@@ -53,8 +71,14 @@ What happens at that moment:
   (a third of the squad value), counting every other planned bid as won; close to a matchday it needs money
   that is there. Without that room the planned amount stays, which is then usually below the asking price.
 - No bid (status `passed`) if the player is not fit, the offer is gone, a bid of ours is already there (placed by
-  hand) or the budget no longer fits the plan.
+  hand), the budget no longer fits the plan or the squad is full (players plus our open offers).
 - Only plans of the last 12 hours are used. One attempt per offer, no retry.
+
+A sale that only makes room for a bid goes out at a moment drawn at random between 10 and 5 minutes before the
+end of that offer, so always before the bid. The player is sold only if, as things stand at that moment, the bid
+would be placed (same check as above, with the proceeds counted as money) and the squad really has no room for
+it. Otherwise nobody is sold (status `skipped`): the player we wanted is not fit, the squad has room after all,
+the value of our player dropped by more than 5 % since the plan, or the lock is less than 4 days away by then.
 
 The price: no second chance. If the worker or Kickbase is down in those minutes, there is no bid. Not done:
 reacting to how many others bid, and bidding in the last seconds.
@@ -108,7 +132,7 @@ the risk accepted, usable credentials, and the kind of action (buy/sell) verifie
 
 - Each action is claimed in `trade_action` before it is sent and is sent at most once. POSTs are never retried.
 - Market, squad and budget are read again right before. Sales and withdrawals are sent in the planning run, bids
-  shortly before their offer ends (see "Bids are placed late").
+  and the sales that make room for them shortly before the offer ends (see "Bids are placed late").
 - A timeout or server error leaves the row `unknown` and switches the user off until they look.
 - A run with more than 10 planned sales and withdrawals sends nothing (protection against a broken plan).
 - Sales and withdrawals are only sent if planned in the last 15 minutes, bids if planned in the last 12 hours.

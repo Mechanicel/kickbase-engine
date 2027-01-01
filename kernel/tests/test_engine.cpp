@@ -61,6 +61,40 @@ TEST_CASE("planner: a bid replaces a sold player only if its position helps") {
   REQUIRE(plan(3).sells == std::vector<int>{5});
 }
 
+TEST_CASE("planner: with a full squad a weak riser makes room for a strong one, the eleven stays as good") {
+  // a 4-4-2 of players worth 50 points each, and a spare midfielder worth 10 points
+  std::vector<kb::Holding> squad{{1, 1e7, 0.02, 50, "gk"}};
+  const int positions[] = {2, 2, 2, 2, 3, 3, 3, 3, 4, 4};
+  for (int p : positions) squad.push_back({p, 1e7, 0.02, 50, "p"});
+  squad.push_back({3, 1e7, 0.005, 10, "spare"});  // expected to gain 50k
+  const kb::Limits full{11, 12, 0.33, 1e5, 1e4, 0.8, 0.03, 12, 8};   // 12 of 12
+  const kb::Limits roomy{11, 16, 0.33, 1e5, 1e4, 0.8, 0.03, 12, 8};  // 12 of 16
+  const auto plan = [&](double pred3, const kb::Limits& limits, kb::Phase phase, double points = 50) {
+    const std::vector<kb::Offer> market{{3, 5e6, 5.1e6, pred3, points, "rising"}};
+    return kb::search_trades(squad, market, 5e7, phase, false, limits, kFormations);
+  };
+  const auto free = kb::Phase::kFree;
+  // 0.8 * (5.5M - 5.1M) = 320k for the bid, 50k given up, two actions of 100k: 70k left
+  REQUIRE(plan(0.10, full, free).sells == std::vector<int>{11});
+  REQUIRE(plan(0.10, full, free).buys == std::vector<int>{0});
+  // 0.8 * (5.4M - 5.1M) = 240k does not pay for the swap
+  REQUIRE(plan(0.08, full, free).sells.empty());
+  REQUIRE(plan(0.08, full, free).buys.empty());
+  // with room in the squad nobody is sold
+  REQUIRE(plan(0.10, roomy, free).sells.empty());
+  REQUIRE(plan(0.10, roomy, free).buys == std::vector<int>{0});
+  // close to a matchday the squad is not traded for value
+  REQUIRE(plan(0.10, full, kb::Phase::kFill).sells.empty());
+  // Now the spare is in the best eleven and expected to gain nothing; a midfielder expected to gain
+  // 200k sits on the bench. A player of the eleven gives up its place only to one at least as good.
+  squad[11].points = 50;
+  squad[11].pred3 = 0.0;
+  squad[5].points = 10;
+  REQUIRE(plan(0.10, full, free, 50).sells == std::vector<int>{11});  // as good: 320k - 0 - 200k
+  REQUIRE(plan(0.10, full, free, 40).sells.empty());  // weaker: the eleven would lose 10 points,
+  REQUIRE(plan(0.10, full, free, 40).buys.empty());   // and the bench player costs 200k: no swap
+}
+
 TEST_CASE("team strengths and fixture outlook follow the results") {
   const kb::PointsParams params;
   // team 0 beats team 1 3:0 twice, home and away

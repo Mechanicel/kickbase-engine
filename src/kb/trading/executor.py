@@ -112,6 +112,7 @@ def execute_user(
             )
             if ("buy" if r.kind == "withdraw" else r.kind)
             in verified  # bid and withdrawal were tested together
+            and not r.details.get("for_bid")  # a sale that makes room waits for its bid
             and r.details.get("planned_at")
             and now - datetime.fromisoformat(r.details["planned_at"]) <= FRESH
         ]
